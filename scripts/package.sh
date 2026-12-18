@@ -1,0 +1,68 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ARCH="$(uname -m)"
+OUT="$PWD/dist"
+APP="$OUT/Slipstream.app"
+RUNTIME="$APP/Contents/Resources/Runtime"
+mkdir -p "$APP/Contents/MacOS" "$RUNTIME" .runtime
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/Slipstream"
+cp "$BIN" "$APP/Contents/MacOS/"
+cp Resources/Info.plist "$APP/Contents/"
+# Pinned official runtime asset; do not silently accept a different binary.
+OLLAMA_VERSION=v0.40.10
+OLLAMA_SHA=ac4f4d012a6d156718eef9aa8f2c7dd7e1f5c47362faf84d3eed412d805f2e2b
+curl --fail --location --retry 3 -o .runtime/ollama.tgz "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-darwin.tgz"
+echo "$OLLAMA_SHA  .runtime/ollama.tgz" | shasum -a 256 -c -
+tar -xzf .runtime/ollama.tgz -C "$RUNTIME"
+OLLAMA="$(find "$RUNTIME" -type f -name ollama | head -n1)"
+test -n "$OLLAMA"
+if [[ "$OLLAMA" != "$RUNTIME/ollama" && "$OLLAMA" != "$RUNTIME/bin/ollama" ]]; then
+  echo "Unexpected Ollama archive layout: $OLLAMA"; exit 1
+fi
+lipo -verify_arch "$ARCH" "$OLLAMA"
+# Build a native standalone whisper CLI, with embedded Metal shaders on arm64.
+WHISPER_VERSION=v1.8.3
+git clone --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp.git .runtime/whisper
+METAL=OFF
+if [[ "$ARCH" == arm64 ]]; then METAL=ON; fi
+cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
+cmake --build .runtime/whisper-build --config Release --target whisper-cli -j 4
+cp .runtime/whisper-build/bin/whisper-cli "$RUNTIME/"
+lipo -verify_arch "$ARCH" "$RUNTIME/whisper-cli"
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp .runtime/whisper/LICENSE "$APP/Contents/Resources/Licenses/whisper.cpp.txt"
+curl --fail --location --retry 3 "https://raw.githubusercontent.com/ollama/ollama/$OLLAMA_VERSION/LICENSE" -o "$APP/Contents/Resources/Licenses/ollama.txt"
+cp LICENSE "$APP/Contents/Resources/Licenses/Slipstream.txt"
+swift scripts/icon.swift "$OUT"
+iconutil -c icns "$OUT/Slipstream.iconset" -o "$APP/Contents/Resources/Slipstream.icns"
+# Ad-hoc signing for development builds; no Gatekeeper or notarization promise.
+# Preserve upstream framework layouts and sign nested Mach-O files before the outer app.
+while IFS= read -r -d '' f; do
+  if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign - "$f"; fi
+done < <(find "$RUNTIME" -type f -print0)
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+lipo -verify_arch "$ARCH" "$APP/Contents/MacOS/Slipstream"
+"$OLLAMA" --version
+"$RUNTIME/whisper-cli" --help >/dev/null 2>&1 || true
+# Smoke-test the bundled local server without downloading a model in CI.
+PORT=39871
+OLLAMA_HOST="127.0.0.1:$PORT" OLLAMA_NO_CLOUD=1 OLLAMA_MODELS="$PWD/.runtime/smoke-models" "$OLLAMA" serve >.runtime/ollama.log 2>&1 &
+PID=$!
+trap 'kill "$PID" 2>/dev/null || true' EXIT
+for i in {1..30}; do
+  if curl --silent --fail "http://127.0.0.1:$PORT/api/version" >.runtime/version.json; then break; fi
+  sleep 1
+done
+test -s .runtime/version.json
+kill "$PID" 2>/dev/null || true
+trap - EXIT
+STAGE="$OUT/dmg-stage"; mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/Slipstream.app"
+ln -s /Applications "$STAGE/Applications"
+DMG="$OUT/Slipstream-macos-$ARCH.dmg"
+hdiutil create -volname Slipstream -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+hdiutil verify "$DMG"
+(cd "$OUT" && shasum -a 256 "Slipstream-macos-$ARCH.dmg" > "Slipstream-macos-$ARCH.sha256")

@@ -1,0 +1,5 @@
+.build/
+dist/
+.runtime/
+.DS_Store
+*.xcuserstate

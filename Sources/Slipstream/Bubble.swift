@@ -1,0 +1,55 @@
+import SwiftUI
+import AppKit
+
+struct BubbleView: View {
+    @ObservedObject var state: AssistantState
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:15) {
+                BrandLogo(size:44,glow:true)
+                    .scaleEffect(!reduceMotion && state.phase != "idle" ? 1.08 : 1)
+                    .animation(reduceMotion ? nil : .easeInOut(duration:0.4),value:state.phase)
+                Rectangle().fill(.primary.opacity(0.13)).frame(width:1,height:34)
+                if state.phase == "idle" {
+                    TextField("Ask Slipstream…",text:$state.prompt).textFieldStyle(.plain).font(.system(size:18)).focused($focused).onSubmit { state.submit() }
+                } else {
+                    Text(state.phase == "listening" ? "Listening…" : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : "Thinking…").font(.system(size:18)).frame(maxWidth:.infinity,alignment:.leading)
+                }
+                if state.phase == "idle" {
+                    Button { state.includeScreen.toggle() } label: { Image(systemName:state.includeScreen ? "macwindow.badge.plus" : "macwindow").font(.system(size:14)).foregroundStyle(state.includeScreen ? lavender : .secondary) }
+                        .buttonStyle(.plain).help("Include the previously active window in this request").accessibilityLabel("Include front window").accessibilityValue(state.includeScreen ? "On" : "Off")
+                }
+                Button {
+                    if state.phase == "thinking" || state.phase == "transcribing" || state.phase == "approval" { state.cancel() }
+                    else if !state.prompt.isEmpty && state.phase == "idle" { state.submit() }
+                    else { state.toggleMic() }
+                } label: {
+                    Image(systemName:state.phase != "idle" ? "stop.fill" : state.prompt.isEmpty ? "mic.fill" : "arrow.up")
+                        .font(.system(size:17,weight:.medium)).frame(width:46,height:46).background(.primary.opacity(0.10),in:Circle())
+                }.buttonStyle(.plain).accessibilityLabel(state.phase == "listening" ? "Stop and transcribe" : state.phase != "idle" ? "Cancel" : state.prompt.isEmpty ? "Record voice" : "Submit")
+            }.padding(.horizontal,20).frame(height:82)
+            if let proposal = state.pending, let target = state.pendingTarget {
+                Divider().padding(.horizontal,20)
+                VStack(alignment:.leading,spacing:10) {
+                    Text(proposal.action == .press ? "Press “\(target.label)”?" : "Replace text in “\(target.label)”?").font(.headline)
+                    Text(proposal.text.isEmpty ? "The action will be sent to the target application." : proposal.text).font(.system(size:13)).lineLimit(5)
+                    HStack { Spacer(); Button("Cancel") { state.cancel() }; Button("Confirm") { state.confirm() }.buttonStyle(.borderedProminent).tint(lavender) }
+                }.padding(18)
+            } else if !state.response.isEmpty {
+                Divider().padding(.horizontal,20)
+                VStack(alignment:.leading,spacing:8) {
+                    HStack { Spacer(); Button { state.response = "" } label:{ Image(systemName:"xmark").font(.system(size:11)) }.buttonStyle(.plain).help("Dismiss response") }
+                    ScrollView { Text(state.response).font(.system(size:14)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }.frame(maxHeight:145)
+                    HStack { Spacer(); Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(state.response,forType:.string) }.buttonStyle(.borderless) }
+                }.padding(.horizontal,18).padding(.bottom,14)
+            }
+        }.glass(state.response.isEmpty && state.pending == nil ? 42 : 27,emphasis:true)
+          .padding(12)
+          .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+          .onAppear { focused = true }
+          .onChange(of:state.phase) { _, value in if value == "idle" { focused = true } }
+          .onExitCommand { state.cancel(); state.response = ""; NSApp.keyWindow?.orderOut(nil) }
+    }
+}
