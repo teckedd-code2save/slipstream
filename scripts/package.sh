@@ -21,7 +21,7 @@ test -n "$OLLAMA"
 if [[ "$OLLAMA" != "$RUNTIME/ollama" && "$OLLAMA" != "$RUNTIME/bin/ollama" ]]; then
   echo "Unexpected Ollama archive layout: $OLLAMA"; exit 1
 fi
-lipo -verify_arch "$ARCH" "$OLLAMA"
+lipo "$OLLAMA" -verify_arch "$ARCH"
 # Build a native standalone whisper CLI, with embedded Metal shaders on arm64.
 WHISPER_VERSION=v1.8.3
 git clone --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp.git .runtime/whisper
@@ -30,7 +30,7 @@ if [[ "$ARCH" == arm64 ]]; then METAL=ON; fi
 cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
 cmake --build .runtime/whisper-build --config Release --target whisper-cli -j 4
 cp .runtime/whisper-build/bin/whisper-cli "$RUNTIME/"
-lipo -verify_arch "$ARCH" "$RUNTIME/whisper-cli"
+lipo "$RUNTIME/whisper-cli" -verify_arch "$ARCH"
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp .runtime/whisper/LICENSE "$APP/Contents/Resources/Licenses/whisper.cpp.txt"
 curl --fail --location --retry 3 "https://raw.githubusercontent.com/ollama/ollama/$OLLAMA_VERSION/LICENSE" -o "$APP/Contents/Resources/Licenses/ollama.txt"
@@ -44,7 +44,7 @@ while IFS= read -r -d '' f; do
 done < <(find "$RUNTIME" -type f -print0)
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
-lipo -verify_arch "$ARCH" "$APP/Contents/MacOS/Slipstream"
+lipo "$APP/Contents/MacOS/Slipstream" -verify_arch "$ARCH"
 "$OLLAMA" --version
 "$RUNTIME/whisper-cli" --help >/dev/null 2>&1 || true
 # Smoke-test the bundled local server without downloading a model in CI.
