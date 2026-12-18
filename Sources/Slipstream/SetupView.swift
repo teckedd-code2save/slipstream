@@ -7,8 +7,20 @@ struct SetupView: View {
     @State private var custom = false
     private let steps = ["Welcome","Your Mac","Set up","Permissions","Ready"]
     var body: some View {
-        HStack(spacing:0) {
-            VStack(alignment:.leading,spacing:20) {
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            VStack(alignment: .leading, spacing: 15) {
+                pageContent
+                Divider()
+                navigation
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.glass(22).frame(width: 850, height: 640).tint(lavender)
+            .task { await state.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in state.permissionsRevision += 1 }
+    }
+    private var sidebar: some View {
+        VStack(alignment:.leading,spacing:20) {
                 VStack(spacing:9) {
                     BrandLogo(size:64)
                     Text("Slipstream").font(.system(size:23,weight:.semibold))
@@ -16,19 +28,19 @@ struct SetupView: View {
                 }.frame(maxWidth:.infinity).padding(.top,28).padding(.bottom,15)
                 ForEach(steps.indices,id:\.self) { i in
                     HStack(spacing:10) {
-                        ZStack { Circle().fill(i <= page ? lavender.opacity(0.85) : .primary.opacity(0.10)).frame(width:23,height:23)
+                        ZStack { Circle().fill(i <= page ? lavender.opacity(0.85) : Color.primary.opacity(0.10)).frame(width:23,height:23)
                             if i < page { Image(systemName:"checkmark").font(.system(size:11,weight:.semibold)).foregroundStyle(.white) }
                             else { Text("\(i+1)").font(.system(size:12,weight:.medium)) }
                         }
                         Text(steps[i]).font(.system(size:13,weight:i == page ? .semibold : .regular))
                         Spacer()
-                    }.padding(.horizontal,12).padding(.vertical,7).background(i == page ? .primary.opacity(0.10) : .clear,in:Capsule())
+                    }.padding(.horizontal,12).padding(.vertical,7).background(i == page ? Color.primary.opacity(0.10) : Color.clear,in:Capsule())
                 }
                 Spacer()
             }.padding(20).frame(width:190).background(.primary.opacity(0.035))
-            Divider()
-            VStack(alignment:.leading,spacing:15) {
-                Group {
+    }
+    @ViewBuilder private var pageContent: some View {
+        Group {
                     switch page {
                     case 0:
                         SectionTitle(title:"Meet Slipstream",subtitle:"Your own local assistant. No account or API key.")
@@ -77,17 +89,14 @@ struct SetupView: View {
                         Spacer()
                     }
                 }
-                Divider()
-                HStack {
+    }
+    private var navigation: some View {
+        HStack {
                     if page > 0 { Button("Back") { page -= 1 }.disabled(state.installing) }
                     Spacer()
                     Button { if page < 4 { page += 1 } else { state.onReady?() } } label: { Label(page == 4 ? "Start Slipstream" : "Continue",systemImage:"arrow.right").padding(.horizontal,8) }
                         .buttonStyle(.borderedProminent).tint(lavender).disabled(page == 2 && !state.ready || state.installing)
                 }
-            }.padding(24).frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.glass(22).frame(width:850,height:640).tint(lavender)
-            .task { await state.refresh() }
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in state.permissionsRevision += 1 }
     }
     var hardware: some View {
         GlassGroup {
