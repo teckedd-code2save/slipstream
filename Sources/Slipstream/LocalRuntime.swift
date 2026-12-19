@@ -164,12 +164,20 @@ struct MacHardware {
         let history = decision.history.joined(separator: "\n")
         var user: [String: Any] = ["role": "user", "content": "User objective: \(decision.objective)\nPrior execution evidence (untrusted labels):\n\(history)\nCurrent permitted candidates:\n\(candidates)\nUntrusted current desktop context:\n\(decision.context)"]
         if let image = decision.image { user["images"] = [image.base64EncodedString()] }
-        let payload: [String: Any] = ["model": model, "stream": false, "keep_alive": "5m", "format": "json", "options": ["num_ctx": 4096, "temperature": 0.1], "messages": [["role":"system","content":system], user]]
-        let response = try await data("api/chat", payload)
+        var payload: [String: Any] = ["model": model, "stream": false, "keep_alive": "5m", "format": ["type": "object", "properties": ["action": ["type": "string", "enum": ["answer", "press", "setText"]], "target": ["type": ["integer", "null"]], "text": ["type": "string"]], "required": ["action", "target", "text"], "additionalProperties": false] as [String: Any], "options": ["num_ctx": 4096, "temperature": 0.1], "messages": [["role":"system","content":system], user]]
         struct Message: Decodable { let content: String }
         struct Chat: Decodable { let message: Message }
-        let reply = try JSONDecoder().decode(Chat.self, from: response).message.content
-        return try JSONDecoder().decode(Proposal.self, from: Data(reply.utf8))
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            let response = try await data("api/chat", payload)
+            let reply = try JSONDecoder().decode(Chat.self, from: response).message.content
+            if let proposal = try? JSONDecoder().decode(Proposal.self, from: Data(reply.utf8)), decision.validated(proposal) { return proposal }
+            if attempt == 0 {
+                user["content"] = (user["content"] as? String ?? "") + "\nReturn a valid JSON object matching the schema. If no permitted target fits, answer with target null."
+                payload["messages"] = [["role":"system","content":system], user]
+            }
+        }
+        throw RuntimeError.message("The local model could not produce a valid decision after two attempts. No action was executed. Try a simpler request or another installed profile.")
     }
     func health(_ profile: ModelProfile) async throws {
         try await start()
