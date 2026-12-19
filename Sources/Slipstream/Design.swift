@@ -82,9 +82,14 @@ struct PermissionRows: View {
                     Toggle(access.title,isOn: Binding(get:{ state.permissionEnabled(access) },set:{ state.setPermission(access,enabled:$0) })).labelsHidden().toggleStyle(.switch).tint(lavender)
                 } else {
                     Button("Grant") { state.setPermission(access, enabled:true) }.controlSize(.small)
+                    Button("Open Settings") { access.openSettings() }.controlSize(.small)
                 }
             }.padding(.vertical,6)
             if access != .accessibility { Divider() }
+        }
+        if Access.allCases.contains(where: { !$0.granted }) {
+            Text("Already enabled in macOS? Quit and reopen Slipstream from Applications. If the grant is still missing, remove the old Slipstream entry and add the installed app again.").font(.caption).foregroundStyle(.secondary)
+            Button("Recheck permissions") { state.permissionsRevision += 1 }.controlSize(.small)
         }
         if !Access.accessibility.granted {
             Text("In System Settings, open Privacy & Security → Accessibility, then enable Slipstream. System & App Protection Override is not required.")
