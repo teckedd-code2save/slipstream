@@ -13,7 +13,7 @@ A native, open-source, local-first AI assistant that understands your voice and 
 [![macOS](https://img.shields.io/badge/macOS-14%2B-252529?style=flat-square)](https://github.com/teckedd-code2save/slipstream/releases)
 [![License](https://img.shields.io/badge/license-MIT-646477?style=flat-square)](LICENSE)
 
-[Website](https://teckedd-code2save.github.io/slipstream/) · [Download](https://github.com/teckedd-code2save/slipstream/releases) · [Documentation](docs/ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md)
+[Website](https://slipstream-dun.vercel.app/) · [Download](https://github.com/teckedd-code2save/slipstream/releases) · [Documentation](docs/ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md)
 
 <img src="docs/assets/slipstream-desktop.webp" alt="Slipstream floating glass assistant design reference" width="100%">
 
