@@ -26,13 +26,19 @@ enum Access: String, CaseIterable, Identifiable {
         case .screen: if !CGRequestScreenCaptureAccess() { openSettings() }
         case .accessibility:
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary); if !granted { openSettings() }
+            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+            // On newer macOS releases the legacy Accessibility deep link can open
+            // System & App Protection Override instead. Open Privacy & Security root.
+            if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
     func openSettings() {
         let pane: String
-        switch self { case .microphone: pane = "Privacy_Microphone"; case .screen: pane = "Privacy_ScreenCapture"; case .accessibility: pane = "Privacy_Accessibility" }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+        switch self { case .microphone: pane = "Privacy_Microphone"; case .screen: pane = "Privacy_ScreenCapture"; case .accessibility: pane = "" }
+        let destination = "x-apple.systempreferences:com.apple.preference.security" + (pane.isEmpty ? "" : "?\(pane)")
+        if let url = URL(string: destination) { NSWorkspace.shared.open(url) }
     }
 }
 

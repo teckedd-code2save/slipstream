@@ -59,3 +59,12 @@ state for up to 1.5 seconds; a changed window is evidence of change, not proof o
 Text replacement is checked by readback. Model-driven tasks may propose up to four individual
 confirmed actions, stop on repeated actions or unobserved effects, and retain step evidence
 only in memory. With front-window context and screen permission, ScreenCaptureKit streams the unambiguously selected window at up to two frames per second during an active model task. OCR runs off the UI thread and only the latest frame and text are retained. Decisions consume a fresh observation when available, otherwise a one-shot screenshot. Capture stops at task end/cancellation. Continuous semantic reasoning over frames and local Whisper streaming remain future work.
+
+### Updating
+Quit Slipstream and replace the application bundle in Applications. Keep
+`~/Library/Application Support/Slipstream`: model weights and partial downloads
+are stored there, not inside the app. Setup checks the existing local model
+inventory before pulling anything and reuses installed weights. macOS may
+require privacy permissions again when an ad-hoc signed build changes.
+For computer control grant Privacy & Security → Accessibility; System & App
+Protection Override is not needed.

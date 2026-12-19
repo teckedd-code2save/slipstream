@@ -90,12 +90,21 @@ import SlipstreamCore
     func install() {
         guard !installing, work == nil else { return }
         let selected = profile
-        guard selected.supported(ramGB: hardware.ram, freeGB: hardware.disk) else { installError = "Not enough memory or available disk space."; return }
+        guard hardware.ram >= selected.minimumRAM else { installError = "Not enough memory for this profile."; return }
         installing = true; ready = false; installError = ""; progress = nil; installStatus = "Starting local runtime"
         installTask = Task {
             defer { installing = false; installTask = nil }
             do {
-                try await runtime.pull(selected) { [weak self] s, p in self?.installStatus = "\(selected.model): \(s)"; self?.progress = p }
+                let existing = try await runtime.installed()
+                if existing.contains(selected.model) {
+                    installStatus = "Using your existing local model"
+                } else {
+                    guard selected.supported(ramGB: hardware.ram, freeGB: hardware.disk) else {
+                        throw RuntimeError.message("Not enough available disk space to download this model.")
+                    }
+                    try await runtime.pull(selected) { [weak self] s, p in self?.installStatus = "\(selected.model): \(s)"; self?.progress = p }
+                }
+                try Task.checkCancellation()
                 try await runtime.installWhisper { [weak self] s, p in self?.installStatus = s; self?.progress = p }
                 installStatus = "Testing local inference"; progress = nil
                 _ = try runtime.executable("whisper-cli")
@@ -186,6 +195,12 @@ import SlipstreamCore
             defer { finishWork(token) }
             do {
                 if case .openApplication(let bundle)? = native {
+                    if bundle == "com.apple.finder" {
+                        guard NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser) else {
+                            throw RuntimeError.message("Finder could not open your home folder.")
+                        }
+                        response = "Opened Finder."; execution = nil; return
+                    }
                     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
                         throw RuntimeError.message("That application is not installed.")
                     }

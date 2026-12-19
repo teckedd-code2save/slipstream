@@ -77,11 +77,26 @@ struct PermissionRows: View {
                 Image(systemName:access.icon).font(.system(size:17)).frame(width:24)
                 VStack(alignment:.leading,spacing:3) { Text(access.title).font(.system(size:13,weight:.medium)); Text(access.detail).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                Text(access.granted ? "Allowed" : "Not granted").font(.caption).foregroundStyle(.secondary)
-                Toggle(access.title,isOn: Binding(get:{ state.permissionEnabled(access) && access.granted },set:{ state.setPermission(access,enabled:$0) })).labelsHidden().toggleStyle(.switch).tint(lavender)
-                if !access.granted { Button("Grant") { state.setPermission(access, enabled:true) }.controlSize(.small) }
+                Text(access.granted ? (state.permissionEnabled(access) ? "Allowed" : "Disabled") : "Not granted").font(.caption).foregroundStyle(.secondary)
+                if access.granted {
+                    Toggle(access.title,isOn: Binding(get:{ state.permissionEnabled(access) },set:{ state.setPermission(access,enabled:$0) })).labelsHidden().toggleStyle(.switch).tint(lavender)
+                } else {
+                    Button("Grant") { state.setPermission(access, enabled:true) }.controlSize(.small)
+                }
             }.padding(.vertical,6)
             if access != .accessibility { Divider() }
-        }.id(state.permissionsRevision)
+        }
+        if !Access.accessibility.granted {
+            Text("In System Settings, open Privacy & Security → Accessibility, then enable Slipstream. System & App Protection Override is not required.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }
+        Color.clear.frame(height:0).task {
+            var previous = Access.allCases.map(\.granted)
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                let next = Access.allCases.map(\.granted)
+                if previous != next { previous = next; state.permissionsRevision += 1 }
+            }
+        }
     }
 }

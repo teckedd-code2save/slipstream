@@ -32,12 +32,12 @@ struct SetupView: View {
                             if i < page { Image(systemName:"checkmark").font(.system(size:11,weight:.semibold)).foregroundStyle(.white) }
                             else { Text("\(i+1)").font(.system(size:12,weight:.medium)) }
                         }
-                        Text(steps[i]).font(.system(size:13,weight:i == page ? .semibold : .regular))
+                        Text(steps[i]).font(.system(size:13,weight:i == page ? .semibold : .regular)).lineLimit(1).fixedSize(horizontal:true,vertical:false)
                         Spacer()
                     }.padding(.horizontal,12).padding(.vertical,7).background(i == page ? Color.primary.opacity(0.10) : Color.clear,in:Capsule())
                 }
                 Spacer()
-            }.padding(20).frame(width:190).background(.primary.opacity(0.035))
+            }.padding(20).frame(width:205).background(.primary.opacity(0.035))
     }
     @ViewBuilder private var pageContent: some View {
         Group {
@@ -68,7 +68,8 @@ struct SetupView: View {
                                     if state.installing {
                                         if let progress = state.progress { ProgressView(value:progress).tint(lavender) } else { ProgressView().controlSize(.small) }
                                     } else if !state.installError.isEmpty { Text(state.installError).font(.caption).foregroundStyle(.red).fixedSize(horizontal:false,vertical:true) }
-                                    else if state.ready { Label("Inference health check passed",systemImage:"checkmark.circle.fill").foregroundStyle(.green).font(.caption) }
+                                    else if state.ready { Label("Existing local models ready",systemImage:"checkmark.circle.fill").foregroundStyle(.green).font(.caption) }
+                                    else if state.installedModels.contains(state.profile.model) { Text("Model already downloaded. Slipstream will reuse it and verify the installation.").font(.caption).foregroundStyle(.secondary) }
                                     else { Text("Model downloads require internet. Retry resumes partial downloads.").font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
