@@ -78,7 +78,6 @@ final class BubblePanel: NSPanel {
         if panel?.isVisible == true { state.cancel(); panel?.orderOut(nil) } else { showBubble() }
     }
     func showBubble() {
-        guard state.ready else { showSetup(); return }
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {
             let p = BubblePanel(contentRect:NSRect(x:0,y:0,width:470,height:106),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)

@@ -37,7 +37,14 @@ import SlipstreamCore
     var installTask: Task<Void, Never>?
     var work: Task<Void, Never>?
     private var generation = UUID()
+    private var execution: ExecutionSession?
+    private var taskPID: pid_t?
+    private var perception: Task<Void, Never>?
+    private var nativeOnly = false
     private var recorder: AVAudioRecorder?
+    private let liveSpeech = LiveSpeech()
+    private var liveRecording = false
+    @Published var liveTranscript = ""
     private var audio: URL?
     private let speech = AVSpeechSynthesizer()
     init() {
@@ -106,20 +113,47 @@ import SlipstreamCore
     func toggleMic() {
         if phase == "listening" { finishRecording(); return }
         if work != nil || pending != nil { cancel(); return }
-        guard ready, !installing else { onShowSetup?(); return }
+        guard !installing else { response = "Finish or pause model installation first."; return }
         guard useMicrophone else { response = "Microphone disabled in Settings."; return }
-        Task {
+        let token = UUID(); generation = token; phase = "listening"; response = ""; liveTranscript = ""
+        work = Task {
+            defer { if generation == token { work = nil } }
             if !Access.microphone.granted { await Access.microphone.request() }
-            guard Access.microphone.granted, useMicrophone else { response = "Grant microphone access in Settings."; return }
+            guard generation == token, !Task.isCancelled else { return }
+            guard Access.microphone.granted, useMicrophone else { response = "Grant microphone access in Settings."; phase = "idle"; return }
             do {
+                let started = (try? await liveSpeech.start { [weak self] text in
+                    guard self?.generation == token else { return }
+                    self?.liveTranscript = text
+                }) == true
+                guard generation == token, !Task.isCancelled else { if started { liveSpeech.stop() }; return }
+                if started { liveRecording = true; return }
+                guard whisperReady else { response = "Offline speech is unavailable. Install Whisper in Setup."; phase = "idle"; return }
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent("slipstream-\(UUID().uuidString).wav")
                 let r = try AVAudioRecorder(url: file, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false])
                 guard r.record() else { throw RuntimeError.message("Microphone recording could not start.") }
-                recorder = r; audio = file; phase = "listening"; response = ""
-            } catch { response = error.localizedDescription }
+                recorder = r; audio = file
+            } catch { response = error.localizedDescription; phase = "idle" }
         }
     }
     func finishRecording() {
+        if work != nil { cancel(); return }
+        if liveRecording {
+            liveRecording = false; liveSpeech.endInput(); phase = "transcribing"
+            let token = generation
+            work = Task {
+                defer { if generation == token { liveSpeech.stop(); liveTranscript = ""; finishWork(token) } }
+                for _ in 0..<20 {
+                    if liveSpeech.final || liveSpeech.failed { break }
+                    do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                }
+                guard generation == token, !Task.isCancelled else { return }
+                let text = liveSpeech.latest.trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.isEmpty { response = "No local speech recognized. Try again or install Whisper." }
+                else { prompt = text; response = liveSpeech.final ? "Review the transcript, then press Return." : "Partial transcript — review before submitting." }
+            }
+            return
+        }
         recorder?.stop(); recorder = nil
         guard let file = audio else { phase = "idle"; return }
         audio = nil
@@ -134,36 +168,124 @@ import SlipstreamCore
     func submit() {
         let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, work == nil, pending == nil, phase != "listening" else { return }
-        guard ready, !installing else { onShowSetup?(); return }
+        let native = NativeCommand.parse(input)
+        guard native != nil || (ready && !installing) else { onShowSetup?(); return }
         speech.stopSpeaking(at: .immediate)
         let token = UUID(); generation = token; phase = "thinking"; response = ""; prompt = ""
-        let screen = includeScreen && (useScreen || useAccessibility)
-        let pid = lastPID
+        execution = ExecutionSession(objective: input, maximumSteps: native == nil ? 4 : 1)
+        taskPID = lastPID
+        nativeOnly = native != nil
         work = Task {
-            defer { if generation == token { work = nil; if phase != "approval" { phase = "idle" } } }
+            defer { finishWork(token) }
             do {
-                var ctx = DesktopContext(text: "Screen context off.", targets: [], image: nil)
-                if screen, let pid { ctx = try await Desktop.collect(pid: pid, withVision: profile.vision, includeScreen: true, allowScreen: useScreen, allowAX: useAccessibility) }
-                try Task.checkCancellation()
-                let proposed = try await runtime.propose(model: profile.model, instruction: input, context: ctx.text, image: ctx.image)
-                try Task.checkCancellation(); guard generation == token else { return }
-                guard proposed.validate(allowed: Dictionary(uniqueKeysWithValues: ctx.targets.map { ($0.id,$0.kind) })) else { throw RuntimeError.message("The local model returned an invalid action. Nothing was executed.") }
-                if proposed.action == .answer { response = proposed.text; if speak { speech.speak(AVSpeechUtterance(string: proposed.text)) } }
-                else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
-                    pending = proposed; pendingTarget = target; phase = "approval"
+                if case .openApplication(let bundle)? = native {
+                    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
+                        throw RuntimeError.message("That application is not installed.")
+                    }
+                    let application = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                    try Task.checkCancellation(); guard generation == token else { return }
+                    response = application.isTerminated ? "The application exited." : "Opened \(application.localizedName ?? "application")."
+                    execution = nil
+                } else {
+                    if native != nil && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
+                        throw RuntimeError.message("Enable front-window context and Accessibility to use this command.")
+                    }
+                    try await proposeNext(token: token, native: native)
                 }
-            } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription } }
+            } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+        }
+    }
+    private func finishWork(_ token: UUID) {
+        if generation == token { work = nil; if phase != "approval" { phase = "idle" } }
+    }
+    private func proposeNext(token: UUID, native: NativeCommand? = nil) async throws {
+        guard let task = execution else { return }
+        var ctx = DesktopContext(text: "Screen context off.", targets: [], image: nil)
+        if includeScreen && (useScreen || useAccessibility), let pid = taskPID {
+            ctx = try await Desktop.collect(pid: pid, withVision: native == nil && profile.vision, includeScreen: true,
+                                              allowScreen: native == nil && useScreen, allowAX: useAccessibility)
+        }
+        try Task.checkCancellation()
+        let request = DecisionRequest(objective: task.objective, context: ctx.text, image: ctx.image, candidates: ctx.candidates, history: task.history)
+        let proposed: Proposal
+        if let native {
+            guard let exact = native.proposal(candidates: ctx.candidates) else {
+                throw RuntimeError.message("No unique enabled control matches that exact label. Nothing was executed.")
+            }
+            proposed = exact
+        } else {
+            let provider: any DecisionProvider = OllamaDecisionProvider(runtime: runtime, model: profile.model)
+            proposed = try await provider.decide(request)
+        }
+        try Task.checkCancellation(); guard generation == token else { return }
+        guard request.validated(proposed) else { throw RuntimeError.message("The local decision was invalid. Nothing further was executed.") }
+        if proposed.action == .answer {
+            let evidence = task.history.isEmpty ? "" : "Observed steps:\n" + task.history.joined(separator: "\n") + "\n\n"
+            response = evidence + proposed.text
+            if speak { speech.speak(AVSpeechUtterance(string: proposed.text)) }
+            execution = nil
+        } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
+            guard task.canPropose(proposed, label: target.label) else { throw RuntimeError.message("Stopped: repeated action or step limit. Check the application.") }
+            guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
+            pending = proposed; pendingTarget = target; phase = "approval"
+            watchTarget(target, token: token)
+        }
+    }
+    private func watchTarget(_ target: DesktopTarget, token: UUID) {
+        perception?.cancel()
+        perception = Task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+                guard generation == token, phase == "approval" else { return }
+                guard useAccessibility, Access.accessibility.granted, lastPID == target.pid,
+                      let window = Desktop.focusedWindow(target.pid), CFEqual(window, target.window),
+                      Desktop.isStillValid(target) else {
+                    cancel(); response = "The active control changed. Ask again."; return
+                }
+            }
         }
     }
     func confirm() {
-        guard phase == "approval", let p = pending, let target = pendingTarget, useAccessibility else { return }
-        pending = nil; pendingTarget = nil; phase = "idle"
-        do { response = try Desktop.execute(target, proposal: p) } catch { response = error.localizedDescription }
+        guard phase == "approval", work == nil, let p = pending, let target = pendingTarget, useAccessibility else { return }
+        perception?.cancel(); perception = nil
+        pending = nil; pendingTarget = nil; phase = "thinking"
+        let token = generation
+        work = Task {
+            defer { finishWork(token) }
+            do {
+                let before = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
+                try Task.checkCancellation()
+                guard generation == token, useAccessibility, lastPID == target.pid,
+                      before.targets.contains(where: { $0.kind == target.kind && $0.label == target.label && CFEqual($0.element, target.element) && CFEqual($0.window, target.window) }) else {
+                    throw RuntimeError.message("The active window or control changed. Ask again.")
+                }
+                var evidence = try Desktop.execute(target, proposal: p)
+                if evidence == .unverified {
+                    // Poll only the explicitly selected application during this action.
+                    for _ in 0..<6 {
+                        try await Task.sleep(nanoseconds: 250_000_000)
+                        guard generation == token, useAccessibility, lastPID == target.pid else { throw CancellationError() }
+                        let after = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
+                        if after.text != before.text { evidence = .observedChange; break }
+                    }
+                }
+                try Task.checkCancellation(); guard generation == token else { return }
+                execution?.record(p, label: target.label, evidence: evidence)
+                response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
+                    evidence == .observedChange ? "Pressed \(target.label). Window changed; task outcome not independently verified." :
+                    "macOS accepted the press on \(target.label), but no change was observed. Stopped."
+                if !nativeOnly && evidence.permitsContinuation && execution?.canContinue == true {
+                    try await proposeNext(token: token)
+                } else {
+                    execution = nil
+                }
+            } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+        }
     }
     func cancel() {
-        generation = UUID(); work?.cancel(); work = nil; recorder?.stop(); recorder = nil
+        generation = UUID(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil; recorder?.stop(); recorder = nil
         if let audio { try? FileManager.default.removeItem(at: audio) }; audio = nil
-        speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"
+        liveSpeech.stop(); liveRecording = false; liveTranscript = ""; speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"
     }
     func close() { cancel(); installTask?.cancel(); runtime.stop() }
 }

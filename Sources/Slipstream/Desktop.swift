@@ -48,6 +48,7 @@ struct DesktopContext {
     let text: String
     let targets: [DesktopTarget]
     let image: Data?
+    var candidates: [DecisionCandidate] { targets.map { .init(id: $0.id, kind: $0.kind, label: $0.label) } }
 }
 @MainActor enum Desktop {
     static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -69,6 +70,7 @@ struct DesktopContext {
         var targets: [DesktopTarget] = []
         let window = allowAX && Access.accessibility.granted ? focusedWindow(pid) : nil
         if let window {
+            rows.append("Window: \(string(window, kAXTitleAttribute).prefix(160))")
             var visited = 0
             func visit(_ node: AXUIElement, depth: Int) {
                 guard depth <= 12, visited < 400, targets.count < 60 else { return }
@@ -77,7 +79,10 @@ struct DesktopContext {
                 let subrole = string(node, kAXSubroleAttribute)
                 let label = [string(node, kAXTitleAttribute), string(node, kAXDescriptionAttribute), string(node, kAXHelpAttribute)].first(where: { !$0.isEmpty }) ?? ""
                 if subrole == "AXSecureTextField" || role == "AXSecureTextField" { return }
-                if role == "AXStaticText", !label.isEmpty { rows.append("Text: \(label.prefix(180))") }
+                if role == "AXStaticText" {
+                    let value = label.isEmpty ? string(node, kAXValueAttribute) : label
+                    if !value.isEmpty { rows.append("Text: \(value.prefix(180))") }
+                }
                 var actions: CFArray?
                 AXUIElementCopyActionNames(node, &actions)
                 let enabled = (attribute(node, kAXEnabledAttribute) as? Bool) ?? true
@@ -88,7 +93,9 @@ struct DesktopContext {
                 if let kind, !label.isEmpty {
                     let id = targets.count + 1
                     targets.append(DesktopTarget(id: id, element: node, kind: kind, label: String(label.prefix(160)), pid: pid, window: window))
-                    rows.append("Target \(id) [\(kind.rawValue)]: \(label.prefix(160))")
+                    let selected = (attribute(node, kAXSelectedAttribute) as? Bool).map { " selected=\($0)" } ?? ""
+                    let checked = role == "AXCheckBox" ? " value=\(attribute(node, kAXValueAttribute) as? NSNumber ?? 0)" : ""
+                    rows.append("Target \(id) [\(kind.rawValue)]: \(label.prefix(160))\(selected)\(checked)")
                 }
                 for child in (attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []) { visit(child, depth: depth + 1) }
             }
@@ -114,7 +121,14 @@ struct DesktopContext {
         }
         return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
     }
-    static func execute(_ target: DesktopTarget, proposal: Proposal) throws -> String {
+    static func isStillValid(_ target: DesktopTarget) -> Bool {
+        let role = string(target.element, kAXRoleAttribute)
+        guard !role.isEmpty, role != "AXSecureTextField", string(target.element, kAXSubroleAttribute) != "AXSecureTextField",
+              (attribute(target.element, kAXEnabledAttribute) as? Bool) != false else { return false }
+        let label = [string(target.element, kAXTitleAttribute), string(target.element, kAXDescriptionAttribute), string(target.element, kAXHelpAttribute)].first(where: { !$0.isEmpty }) ?? ""
+        return String(label.prefix(160)) == target.label
+    }
+    static func execute(_ target: DesktopTarget, proposal: Proposal) throws -> ActionEvidence {
         guard Access.accessibility.granted,
               let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated,
               let currentWindow = focusedWindow(target.pid), CFEqual(currentWindow, target.window),
@@ -122,6 +136,12 @@ struct DesktopContext {
               string(target.element, kAXRoleAttribute) != "AXSecureTextField",
               (attribute(target.element, kAXEnabledAttribute) as? Bool) != false else {
             throw RuntimeError.message("The target changed or permission was revoked. Ask again.")
+        }
+        let role = string(target.element, kAXRoleAttribute)
+        guard proposal.action == target.kind,
+              (proposal.action == .press && ["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton"].contains(role)) ||
+              (proposal.action == .setText && ["AXTextField", "AXTextArea"].contains(role)) else {
+            throw RuntimeError.message("The action is no longer available.")
         }
         let currentLabel = [string(target.element, kAXTitleAttribute), string(target.element, kAXDescriptionAttribute), string(target.element, kAXHelpAttribute)].first(where: { !$0.isEmpty }) ?? ""
         guard String(currentLabel.prefix(160)) == target.label else { throw RuntimeError.message("Target label changed. Ask again.") }
@@ -134,8 +154,8 @@ struct DesktopContext {
         guard result == .success else { throw RuntimeError.message("macOS rejected the action (\(result.rawValue)).") }
         if proposal.action == .setText {
             guard string(target.element, kAXValueAttribute) == proposal.text else { throw RuntimeError.message("Text change could not be verified.") }
-            return "Text inserted in \(target.label)."
+            return .verifiedText
         }
-        return "macOS accepted the press on \(target.label). Check the result in the application."
+        return .unverified
     }
 }

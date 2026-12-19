@@ -22,3 +22,36 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(Proposal.self, from: Data(#"{"action":"shell","text":"rm -rf"}"#.utf8)))
     }
 }
+
+extension CoreTests {
+    func testNativeCommandsAreNarrowAndUnambiguous() {
+        XCTAssertEqual(NativeCommand.parse("Open Safari"), .openApplication("com.apple.Safari"))
+        XCTAssertNil(NativeCommand.parse("open Safari and do something"))
+        XCTAssertNil(NativeCommand.parse("open Terminal"))
+        XCTAssertEqual(NativeCommand.parse("replace text in \"Search\" with \"hello\""), .replaceText(label: "Search", text: "hello"))
+        let command = NativeCommand.parse("press \"Search\"")!
+        let a = DecisionCandidate(id: 1, kind: .press, label: "Search")
+        let b = DecisionCandidate(id: 2, kind: .press, label: "Search")
+        XCTAssertEqual(command.proposal(candidates: [a])?.target, 1)
+        XCTAssertNil(command.proposal(candidates: [a,b]))
+        XCTAssertNil(command.proposal(candidates: [.init(id: 1, kind: .setText, label: "Search")]))
+    }
+    func testExecutionBoundsAndEvidence() {
+        var task = ExecutionSession(objective: "two steps", maximumSteps: 2)
+        let a = Proposal(action: .press, target: 1, text: "reason")
+        XCTAssertTrue(task.canPropose(a, label: "Next"))
+        task.record(a, label: "Next", evidence: .observedChange)
+        XCTAssertFalse(task.canPropose(.init(action: .press, target: 5, text: "different reason"), label: "Next"))
+        XCTAssertTrue(task.canPropose(a, label: "Other"))
+        task.record(a, label: "Other", evidence: .unverified)
+        XCTAssertFalse(task.canContinue)
+        XCTAssertFalse(ActionEvidence.unverified.permitsContinuation)
+        XCTAssertTrue(ActionEvidence.verifiedText.permitsContinuation)
+    }
+    func testDecisionValidationRejectsDuplicateIDs() {
+        let a = DecisionCandidate(id: 1, kind: .press, label: "A")
+        let p = Proposal(action: .press, target: 1, text: "")
+        XCTAssertTrue(DecisionRequest(objective: "", context: "", image: nil, candidates: [a]).validated(p))
+        XCTAssertFalse(DecisionRequest(objective: "", context: "", image: nil, candidates: [a,a]).validated(p))
+    }
+}

@@ -55,3 +55,99 @@ public enum RuntimeError: LocalizedError {
     case message(String)
     public var errorDescription: String? { if case .message(let value) = self { return value }; return nil }
 }
+
+/// The execution engine consumes typed decisions, not model-specific output.
+public struct DecisionCandidate: Equatable, Sendable {
+    public let id: Int
+    public let kind: ActionKind
+    public let label: String
+    public init(id: Int, kind: ActionKind, label: String) {
+        self.id = id; self.kind = kind; self.label = label
+    }
+}
+public struct DecisionRequest: Sendable {
+    public let objective: String
+    public let context: String
+    public let image: Data?
+    public let candidates: [DecisionCandidate]
+    public let history: [String]
+    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = []) {
+        self.objective = objective; self.context = context; self.image = image
+        self.candidates = candidates; self.history = history
+    }
+    public func validated(_ proposal: Proposal) -> Bool {
+        var allowed: [Int: ActionKind] = [:]
+        for c in candidates {
+            guard c.kind != .answer, allowed[c.id] == nil else { return false }
+            allowed[c.id] = c.kind
+        }
+        return proposal.validate(allowed: allowed)
+    }
+}
+@MainActor public protocol DecisionProvider {
+    func decide(_ request: DecisionRequest) async throws -> Proposal
+}
+
+/// Exact, narrow commands work without inference or a downloaded model.
+public enum NativeCommand: Equatable, Sendable {
+    case openApplication(String)
+    case press(String)
+    case replaceText(label: String, text: String)
+    public static func parse(_ input: String) -> Self? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let apps = ["safari": "com.apple.Safari", "finder": "com.apple.finder",
+                    "calculator": "com.apple.calculator", "textedit": "com.apple.TextEdit",
+                    "notes": "com.apple.Notes", "calendar": "com.apple.iCal"]
+        if lower.hasPrefix("open "), let app = apps[String(lower.dropFirst(5))] { return .openApplication(app) }
+        if lower.hasPrefix("press "), let label = quoted(String(trimmed.dropFirst(6))) { return .press(label) }
+        if lower.hasPrefix("replace text in "), let range = trimmed.range(of: " with ", options: [.caseInsensitive]),
+           let label = quoted(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 16)..<range.lowerBound])),
+           let value = quoted(String(trimmed[range.upperBound...])), value.utf8.count <= 4000 {
+            return .replaceText(label: label, text: value)
+        }
+        return nil
+    }
+    private static func quoted(_ value: String) -> String? {
+        guard value.count >= 3, value.first == "\"", value.last == "\"" else { return nil }
+        let body = String(value.dropFirst().dropLast())
+        guard !body.contains("\""), !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return body
+    }
+    public func proposal(candidates: [DecisionCandidate]) -> Proposal? {
+        let label: String, kind: ActionKind, text: String
+        switch self {
+        case .openApplication: return nil
+        case .press(let name): label = name; kind = .press; text = "Explicit native command"
+        case .replaceText(let name, let value): label = name; kind = .setText; text = value
+        }
+        let matches = candidates.filter { $0.kind == kind && $0.label.caseInsensitiveCompare(label) == .orderedSame }
+        guard matches.count == 1 else { return nil }
+        return Proposal(action: kind, target: matches[0].id, text: text)
+    }
+}
+public enum ActionEvidence: Equatable, Sendable {
+    case verifiedText, observedChange, unverified
+    public var permitsContinuation: Bool { self != .unverified }
+}
+public struct ExecutionSession: Sendable {
+    public let objective: String
+    public let maximumSteps: Int
+    public private(set) var history: [String] = []
+    private var used: Set<String> = []
+    public init(objective: String, maximumSteps: Int = 4) {
+        self.objective = objective; self.maximumSteps = max(1, min(4, maximumSteps))
+    }
+    public var canContinue: Bool { history.count < maximumSteps }
+    public func canPropose(_ proposal: Proposal, label: String) -> Bool {
+        canContinue && !used.contains(signature(proposal, label))
+    }
+    public mutating func record(_ proposal: Proposal, label: String, evidence: ActionEvidence) {
+        used.insert(signature(proposal, label))
+        let outcome = evidence == .verifiedText ? "text readback verified" : evidence == .observedChange ? "window changed; effect not independently verified" : "effect unverified"
+        history.append("\(proposal.action.rawValue) on \(label): \(outcome)")
+    }
+    private func signature(_ p: Proposal, _ label: String) -> String {
+        "\(p.action.rawValue)|\(label.lowercased())|\(p.action == .setText ? p.text : "")"
+    }
+}

@@ -15,7 +15,7 @@ struct BubbleView: View {
                 if state.phase == "idle" {
                     TextField("Ask Slipstream…",text:$state.prompt).textFieldStyle(.plain).font(.system(size:18)).focused($focused).onSubmit { state.submit() }
                 } else {
-                    Text(state.phase == "listening" ? "Listening…" : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : "Thinking…").font(.system(size:18)).frame(maxWidth:.infinity,alignment:.leading)
+                    Text(state.phase == "listening" ? (state.liveTranscript.isEmpty ? "Listening…" : state.liveTranscript) : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : "Thinking…").font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
                 }
                 if state.phase == "idle" {
                     Button { state.includeScreen.toggle() } label: { Image(systemName:state.includeScreen ? "macwindow.badge.plus" : "macwindow").font(.system(size:14)).foregroundStyle(state.includeScreen ? lavender : .secondary) }

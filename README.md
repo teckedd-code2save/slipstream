@@ -37,3 +37,26 @@ Early development, not a production-validated autonomous agent. See [device acce
 
 ## Licenses
 Application MIT. Ollama and whisper.cpp are separate MIT projects; runtime license files are bundled. Model weights have separate terms: inspect the exact [Qwen2.5](https://ollama.com/library/qwen2.5) / [Qwen2.5-VL](https://ollama.com/library/qwen2.5vl) and [Whisper](https://huggingface.co/ggerganov/whisper.cpp) licenses before redistribution. No model weights are included in the DMG.
+
+### Fast paths and live perception
+
+The bubble can be opened from the menu or shortcut even while models are not yet installed.
+Typed commands such as `open Safari`, `open Calculator`, `press "Search"`, and
+`replace text in "Search" with "hello"` use native routes, without model inference.
+Control commands require front-window context, Accessibility, a unique exact label, and
+confirmation. Other requests use the selected local model through a typed decision-provider
+interface. A future dedicated candidate-scoring model can implement that interface; it is not
+bundled yet.
+
+On supported Macs and languages, Apple Speech streams partial transcripts with
+`requiresOnDeviceRecognition` enabled; permission is optional. If unavailable before recording,
+Slipstream uses the installed local Whisper model (transcription after recording). No cloud
+speech fallback is used. All transcripts remain reviewable before submitting.
+
+While an action awaits approval, Slipstream samples the selected accessibility control for
+invalidation; before execution it collects a fresh target list. After a press it samples AX
+state for up to 1.5 seconds; a changed window is evidence of change, not proof of task success.
+Text replacement is checked by readback. Model-driven tasks may propose up to four individual
+confirmed actions, stop on repeated actions or unobserved effects, and retain step evidence
+only in memory. Visual screenshot/OCR is sampled at decision boundaries, not a continuous
+video stream. Full live visual perception and local Whisper streaming remain future work.
