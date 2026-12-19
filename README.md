@@ -57,7 +57,7 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 | `replace text in "Search" with "hello"` | Exact accessibility target, with confirmation |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Use the window icon to attach the previously active application's front window. The microphone button starts and stops recording; review the transcript before submitting. Stop an active request from the bubble or menu bar. Accessibility requires Privacy & Security → Accessibility; System & App Protection Override is not needed.
+Use the window icon to attach the previously active application's front window. The microphone button starts and stops recording; review the transcript before submitting. Stop an active request from the bubble or menu bar. Drag the S logo to move the bubble; press Escape, click its close button, click outside or switch apps to dismiss it. Settings and setup dismiss the bubble before opening. Accessibility requires Privacy & Security → Accessibility; System & App Protection Override is not needed.
 
 ## Local models
 

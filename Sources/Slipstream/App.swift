@@ -4,8 +4,13 @@ import Combine
 import Carbon.HIToolbox
 
 final class BubblePanel: NSPanel {
+    var onDismiss: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { onDismiss?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onDismiss?() } else { super.keyDown(with: event) }
+    }
 }
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AssistantState()
@@ -15,6 +20,8 @@ final class BubblePanel: NSPanel {
     var settings: NSWindow?
     var cancellables = Set<AnyCancellable>()
     var observer: NSObjectProtocol?
+    var localMouseMonitor: Any?
+    var globalMouseMonitor: Any?
     var hotkey: EventHotKeyRef?
     var handler: EventHandlerRef?
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,15 +42,18 @@ final class BubblePanel: NSPanel {
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         observer = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main) { [weak self] n in
             guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-            Task { @MainActor in self?.state.lastPID = app.processIdentifier }
+            Task { @MainActor in
+                guard let self else { return }
+                self.state.lastPID = app.processIdentifier
+                if self.panel?.isVisible == true { self.dismissBubble() }
+            }
         }
         state.$shortcut.removeDuplicates().sink { [weak self] value in
             Task { @MainActor in self?.registerShortcut(value) }
         }.store(in:&cancellables)
-        state.$response.combineLatest(state.$pending).sink { [weak self] response,pending in
-            Task { @MainActor in self?.resizeBubble(expanded:!response.isEmpty || pending != nil) }
-        }.store(in:&cancellables)
-        Task { await state.refresh(); if state.ready { showBubble() } else { showSetup() } }
+        // Mouse-only monitoring is scoped to a visible bubble. No global key logging.
+        Task { await state.refresh(); if !state.ready { showSetup() } }
+
     }
     func markImage() -> NSImage {
         let image = NSImage(size:NSSize(width:20,height:20),flipped:false) { rect in
@@ -75,7 +85,40 @@ final class BubblePanel: NSPanel {
         if result != noErr { state.notice = "Shortcut unavailable. Choose another in Settings." }
     }
     @objc func toggleBubble() {
-        if panel?.isVisible == true { state.cancel(); panel?.orderOut(nil) } else { showBubble() }
+        if panel?.isVisible == true { dismissBubble() } else { showBubble() }
+    }
+    func dismissBubble() {
+        guard panel?.isVisible == true else { return }
+        stopOutsideMonitoring()
+        state.cancel()
+        state.response = ""
+        state.prompt = ""
+        state.includeScreen = false
+        panel?.orderOut(nil)
+    }
+    private func startOutsideMonitoring() {
+        stopOutsideMonitoring()
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            // Let the original click reach its destination untouched.
+            MainActor.assumeIsolated {
+                if let self, let panel = self.panel, panel.isVisible,
+                   event.window !== panel, !panel.frame.contains(NSEvent.mouseLocation) {
+                    self.dismissBubble()
+                }
+            }
+            return event
+        }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                self.dismissBubble()
+            }
+        }
+    }
+    private func stopOutsideMonitoring() {
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor); self.localMouseMonitor = nil }
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor); self.globalMouseMonitor = nil }
     }
     func showBubble() {
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
@@ -83,16 +126,26 @@ final class BubblePanel: NSPanel {
             let p = BubblePanel(contentRect:NSRect(x:0,y:0,width:470,height:106),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = true; p.level = .floating
             p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView:BubbleView(state:state)); p.center(); panel = p
+            p.onDismiss = { [weak self] in self?.dismissBubble() }
+            p.contentView = NSHostingView(rootView:BubbleView(state:state,
+                onDismiss:{ [weak self] in self?.dismissBubble() },
+                onHeightChange:{ [weak self] height in self?.resizeBubble(height:height) }))
+            p.center(); panel = p
         }
-        resizeBubble(expanded:!state.response.isEmpty || state.pending != nil)
+        resizeBubble(height:106)
         panel?.makeKeyAndOrderFront(nil)
+        state.bubblePresentation += 1
+        startOutsideMonitoring()
     }
-    func resizeBubble(expanded:Bool) {
-        guard let panel else { return }
-        let height: CGFloat = expanded ? 300 : 106
-        var r = panel.frame; r.origin.y += r.height-height; r.size.height = height
-        panel.setFrame(r,display:true,animate:panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    func resizeBubble(height: CGFloat) {
+        guard let panel, height.isFinite else { return }
+        let newHeight = max(106, min(360, ceil(height)))
+        guard abs(panel.frame.height - newHeight) > 1 else { return }
+        var r = panel.frame; r.origin.y += r.height-newHeight; r.size.height = newHeight
+        if let screen = panel.screen {
+            r.origin.y = max(screen.visibleFrame.minY, min(r.origin.y, screen.visibleFrame.maxY-newHeight))
+        }
+        panel.setFrame(r,display:true,animate:false)
     }
     func makeWindow<Content:View>(title:String, size:NSSize, content:Content) -> NSWindow {
         let w = NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
@@ -102,17 +155,21 @@ final class BubblePanel: NSPanel {
         return w
     }
     @objc func showSetup() {
+        dismissBubble()
+        settings?.orderOut(nil)
         if setup == nil { setup = makeWindow(title:"Set up Slipstream",size:NSSize(width:850,height:640),content:SetupView(state:state)) }
-        NSApp.activate(ignoringOtherApps:true); setup?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true); setup?.makeKeyAndOrderFront(nil); setup?.orderFrontRegardless()
     }
     @objc func showSettings() {
+        dismissBubble()
+        setup?.orderOut(nil)
         if settings == nil { settings = makeWindow(title:"Slipstream Settings",size:NSSize(width:850,height:650),content:SettingsView(state:state)) }
-        NSApp.activate(ignoringOtherApps:true); settings?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true); settings?.makeKeyAndOrderFront(nil); settings?.orderFrontRegardless()
     }
     @objc func stopTask() { state.cancel(); state.response = "Stopped." }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
-        state.close(); if let hotkey { UnregisterEventHotKey(hotkey) }; if let handler { RemoveEventHandler(handler) }
+        stopOutsideMonitoring(); state.close(); if let hotkey { UnregisterEventHotKey(hotkey) }; if let handler { RemoveEventHandler(handler) }
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 }

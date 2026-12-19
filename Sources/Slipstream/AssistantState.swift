@@ -16,6 +16,7 @@ import SlipstreamCore
     @Published var progress: Double?
     @Published var installError = ""
     @Published var phase = "idle"
+    @Published var bubblePresentation = 0
     @Published var prompt = ""
     @Published var response = ""
     @Published var includeScreen = false

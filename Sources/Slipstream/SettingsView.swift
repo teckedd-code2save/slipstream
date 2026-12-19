@@ -13,7 +13,7 @@ struct SettingsView: View {
                 ForEach(tabs,id:\.0) { item in
                     Button { tab = item.0 } label: {
                         HStack(spacing:12) { Image(systemName:item.1).font(.system(size:17)).frame(width:22); Text(item.0).font(.system(size:14,weight:tab == item.0 ? .medium : .regular)); Spacer() }
-                            .padding(10).background(tab == item.0 ? lavender.opacity(0.20) : .clear,in:RoundedRectangle(cornerRadius:10))
+                            .padding(10).background(tab == item.0 ? lavender.opacity(0.20) : .clear,in:RoundedRectangle(cornerRadius:10)).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
                 Spacer()
@@ -47,7 +47,7 @@ struct SettingsView: View {
                 Divider()
                 LineRow(title:"Activation shortcut") { Picker("Activation shortcut",selection:$state.shortcut) { Text("⌥ Space").tag("Option + Space"); Text("⌃ Space").tag("Control + Space") }.labelsHidden().frame(width:150) }
                 Divider()
-                LineRow(title:"Appearance") { Picker("Appearance",selection:$state.appearance) { ForEach(["System","Light","Dark"],id:\.self) { Text($0) } }.pickerStyle(.segmented).frame(width:220) }
+                LineRow(title:"Appearance") { Picker("Appearance",selection:$state.appearance) { ForEach(["System","Light","Dark"],id:\.self) { Text($0) } }.labelsHidden().pickerStyle(.segmented).frame(width:220) }
             }
             GlassGroup {
                 Text("System access").font(.headline); Text("Permissions that let Slipstream see, hear and act on your Mac.").foregroundStyle(.secondary).font(.caption).padding(.bottom,10)
@@ -55,7 +55,8 @@ struct SettingsView: View {
             }
             GlassGroup {
                 Text("Inference").font(.headline); Text("Choose how Slipstream uses intelligence.").foregroundStyle(.secondary).font(.caption)
-                LineRow(title:"Local inference") { Label(state.ready ? "Ready" : "Set up",systemImage:state.ready ? "checkmark.circle" : "arrow.down.circle").foregroundStyle(state.ready ? .green : .secondary).onTapGesture { if !state.ready { state.onShowSetup?() } } }
+                LineRow(title:"Local inference") { if state.ready { Label("Ready",systemImage:"checkmark.circle").foregroundStyle(.green) }
+                    else { Button("Set up") { state.onShowSetup?() }.buttonStyle(.borderless) } }
                 Divider()
                 LineRow(title:"Cloud inference") { Text("Not available in this release").foregroundStyle(.secondary).font(.caption) }
             }
@@ -70,7 +71,7 @@ struct SettingsView: View {
                         VStack(alignment:.leading,spacing:4) { Text(p.name).font(.headline); Text(p.model + " · " + String(format:"%.1f GB",p.diskGB)).font(.caption).foregroundStyle(.secondary); Text(p.vision ? "Text and vision" : "Text + native OCR").font(.caption).foregroundStyle(.secondary) }
                         Spacer()
                         if state.installedModels.contains(p.model) { Button("Remove") { removal = p }.disabled(state.installing || state.work != nil) }
-                        Button(state.profile == p ? (state.ready ? "Active" : "Selected") : "Select") { state.choose(p) }.disabled(state.profile == p || state.installing || state.work != nil || !p.supported(ramGB:state.hardware.ram,freeGB:state.hardware.disk))
+                        Button(state.profile == p ? (state.ready ? "Active" : "Selected") : "Select") { state.choose(p) }.disabled(state.profile == p || state.installing || state.work != nil || (!state.installedModels.contains(p.model) && !p.supported(ramGB:state.hardware.ram,freeGB:state.hardware.disk)))
                     }.padding(.vertical,8)
                     if p != ModelProfile.all.last { Divider() }
                 }

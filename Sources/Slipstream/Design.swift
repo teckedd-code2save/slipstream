@@ -45,8 +45,8 @@ struct GlassSurface: ViewModifier {
                 NativeBlur(material: emphasis ? .hudWindow : .underWindowBackground)
                 Color.primary.opacity(0.045)
                 LinearGradient(colors:[lavender.opacity(emphasis ? 0.20 : 0.09), .clear],startPoint:.topLeading,endPoint:.bottomTrailing)
-            }.clipShape(RoundedRectangle(cornerRadius:corner,style:.continuous))
-        }.overlay(RoundedRectangle(cornerRadius:corner,style:.continuous).strokeBorder(.white.opacity(0.25),lineWidth:1))
+            }.clipShape(RoundedRectangle(cornerRadius:corner,style:.continuous)).allowsHitTesting(false)
+        }.overlay(RoundedRectangle(cornerRadius:corner,style:.continuous).strokeBorder(.white.opacity(0.25),lineWidth:1).allowsHitTesting(false))
     }
 }
 extension View {
@@ -67,7 +67,7 @@ struct SectionTitle: View {
 struct LineRow<Content: View>: View {
     var title: String
     @ViewBuilder var control: Content
-    var body: some View { HStack(spacing:12) { Text(title).font(.system(size:13)); Spacer(); control }.padding(.vertical,8) }
+    var body: some View { HStack(spacing:12) { Text(title).font(.system(size:13)).fixedSize(horizontal:true,vertical:false); Spacer(); control }.padding(.vertical,8) }
 }
 struct PermissionRows: View {
     @ObservedObject var state: AssistantState
