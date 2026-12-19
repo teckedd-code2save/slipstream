@@ -1,0 +1,42 @@
+name: Website checks
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', '.github/workflows/site.yml']
+  pull_request:
+    paths: ['docs/**', '.github/workflows/site.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate static assets and document structure
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Site(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.anchors = set()
+                  self.ids = set()
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if a.get('id'):
+                      self.ids.add(a['id'])
+                  for key in ('href', 'src'):
+                      v = a.get(key)
+                      if not v: continue
+                      if v.startswith('#'):
+                          self.anchors.add(v[1:])
+                      elif not v.startswith(('https://', 'mailto:')):
+                          assert (Path('docs') / v).exists(), v
+                  if tag == 'img':
+                      assert 'alt' in a, a
+          site = Site()
+          site.feed(Path('docs/index.html').read_text())
+          assert site.anchors <= site.ids, site.anchors - site.ids
+          print('Website references and image alt attributes verified')
+          PY
