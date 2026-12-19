@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11111c">
+  <meta name="description" content="Slipstream is an open-source, native macOS assistant with local models, live voice and screen perception, and user-approved computer actions.">
+  <meta property="og:title" content="Slipstream — Your Mac. Your models.">
+  <meta property="og:description" content="A native, local-first AI assistant for macOS.">
+  <meta property="og:image" content="https://teckedd-code2save.github.io/slipstream/assets/slipstream-desktop.webp">
+  <title>Slipstream — Your Mac. Your models.</title>
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav shell">
+    <a class="brand" href="./" aria-label="Slipstream home"><img src="assets/mark.svg" alt="" width="35" height="35"><span>Slipstream</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#experience">Experience</a><a href="#local">Local models</a><a href="https://github.com/teckedd-code2save/slipstream">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+    <a class="nav-cta" href="https://github.com/teckedd-code2save/slipstream/releases">Download <span aria-hidden="true">↓</span></a>
+  </header>
+  <main id="main">
+    <section class="hero shell" aria-labelledby="headline">
+      <div class="headline">
+        <p class="eyebrow"><span class="dot"></span> Open-source developer preview</p>
+        <h1 id="headline">Your Mac.<br><span>Your models.</span></h1>
+        <p class="lead">An AI assistant that lives naturally on your desktop. See, speak, and act with local intelligence — always on your terms.</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/teckedd-code2save/slipstream/releases">Download for macOS <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="https://github.com/teckedd-code2save/slipstream">View source <span aria-hidden="true">↗</span></a>
+        </div>
+        <p class="compat">macOS 14+ <span>·</span> Apple Silicon &amp; Intel <span>·</span> MIT licensed</p>
+      </div>
+      <figure class="hero-shot">
+        <img src="assets/slipstream-desktop.webp" width="1672" height="941" alt="Design preview of Slipstream's translucent floating assistant bubble on a lavender macOS desktop" fetchpriority="high">
+        <figcaption>Product design reference</figcaption>
+      </figure>
+    </section>
+    <section class="experience shell" id="experience" aria-labelledby="experience-title">
+      <div class="section-heading"><h2 id="experience-title">Present when you need it.<br><span>Quiet when you don't.</span></h2><p>One shortcut. A small floating bubble. No workspace to manage, no permanent dashboard, no cloud account.</p></div>
+      <div class="features">
+        <article><span class="feature-icon" aria-hidden="true">◌</span><h3>Speak naturally</h3><p>On-device speech recognition, with a local Whisper fallback. Review your words before sending.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">▣</span><h3>See your window</h3><p>Explicitly attach the active window. Live capture, OCR and accessibility context help ground each task.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">↳</span><h3>Act with approval</h3><p>Native shortcuts bypass inference. Accessibility actions are proposed, confirmed and checked against fresh state.</p></article>
+      </div>
+    </section>
+    <section class="local shell" id="local" aria-labelledby="local-title">
+      <div class="section-heading"><h2 id="local-title">Local by design.</h2><p>Choose a model that fits your Mac. The guided setup handles downloads, verification and reuse when you update.</p></div>
+      <div class="duo">
+        <figure><img src="assets/setup-concept.webp" width="1536" height="1024" loading="lazy" alt="Concept for the native Slipstream guided model setup window"><figcaption>Guided setup · design concept</figcaption></figure>
+        <figure><img src="assets/settings-concept.webp" width="1536" height="1024" loading="lazy" alt="Concept for Slipstream's native glass preferences window"><figcaption>Settings · design concept</figcaption></figure>
+      </div>
+      <div class="model-strip">
+        <div><small>Essential</small><strong>Qwen2.5 1.5B</strong><span>Lightweight text + OCR</span></div>
+        <div><small>Everyday</small><strong>Qwen2.5-VL 3B</strong><span>Text and vision</span></div>
+        <div><small>Advanced</small><strong>Qwen2.5-VL 7B</strong><span>For higher-memory Macs</span></div>
+      </div>
+      <p class="disclaimer">Concept images illustrate the intended visual direction; the preview's actual models and permissions are listed in the <a href="https://github.com/teckedd-code2save/slipstream#local-models">repository</a>. No cloud inference is implemented.</p>
+    </section>
+    <section class="community shell" aria-labelledby="community-title">
+      <div class="community-inner">
+        <img src="assets/mark.svg" alt="" width="58" height="58">
+        <h2 id="community-title">Built in the open.</h2>
+        <p>Slipstream is an early open-source project. Help shape the next generation of local desktop assistants — from faster perception to safer execution.</p>
+        <div class="actions"><a class="primary" href="https://github.com/teckedd-code2save/slipstream/blob/main/CONTRIBUTING.md">Contribute <span aria-hidden="true">↗</span></a><a class="secondary" href="https://github.com/teckedd-code2save/slipstream/blob/main/ROADMAP.md">Read the roadmap <span aria-hidden="true">↗</span></a></div>
+      </div>
+    </section>
+  </main>
+  <footer class="shell">
+    <div><a class="brand" href="./"><img src="assets/mark.svg" alt="" width="29" height="29">Slipstream</a><p>Native macOS · Local-first · Open source</p></div>
+    <div class="foot-links"><a href="https://github.com/teckedd-code2save/slipstream">Source</a><a href="https://github.com/teckedd-code2save/slipstream/issues">Issues</a><a href="https://github.com/teckedd-code2save/slipstream/blob/main/SECURITY.md">Security</a><a href="https://github.com/teckedd-code2save/slipstream/blob/main/LICENSE">MIT License</a></div>
+    <p class="legal">Developer preview. Builds are ad-hoc signed, not notarized; physical-device validation is ongoing.</p>
+  </footer>
+</body>
+</html>
