@@ -61,7 +61,7 @@ struct DesktopContext {
         guard let raw = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         return (raw as! AXUIElement)
     }
-    static func collect(pid: pid_t, withVision: Bool, includeScreen: Bool, allowScreen: Bool, allowAX: Bool) async throws -> DesktopContext {
+    static func collect(pid: pid_t, withVision: Bool, includeScreen: Bool, allowScreen: Bool, allowAX: Bool, liveObservation: ScreenObservation? = nil) async throws -> DesktopContext {
         guard includeScreen else { return DesktopContext(text: "Screen context not enabled by user.", targets: [], image: nil) }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, pid != ProcessInfo.processInfo.processIdentifier else {
             throw RuntimeError.message("No other application is focused. Switch to the application you want to use.")
@@ -103,10 +103,17 @@ struct DesktopContext {
         }
         var png: Data?
         if allowScreen && Access.screen.granted {
+            let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? ""
+            if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
+               Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
+                rows.append("OCR: \(liveObservation.text)")
+                return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil)
+            }
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
             let title = window.map { string($0, kAXTitleAttribute) } ?? ""
-            if let candidate = candidates.first(where: { !title.isEmpty && $0.title == title }) ?? candidates.first {
+            let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
+            if matches.count == 1, let candidate = matches.first {
                 let config = SCStreamConfiguration()
                 let scale = min(1, 1280 / max(1, candidate.frame.width))
                 config.width = max(1, Int(candidate.frame.width * scale))

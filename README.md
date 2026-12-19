@@ -58,5 +58,4 @@ invalidation; before execution it collects a fresh target list. After a press it
 state for up to 1.5 seconds; a changed window is evidence of change, not proof of task success.
 Text replacement is checked by readback. Model-driven tasks may propose up to four individual
 confirmed actions, stop on repeated actions or unobserved effects, and retain step evidence
-only in memory. Visual screenshot/OCR is sampled at decision boundaries, not a continuous
-video stream. Full live visual perception and local Whisper streaming remain future work.
+only in memory. With front-window context and screen permission, ScreenCaptureKit streams the unambiguously selected window at up to two frames per second during an active model task. OCR runs off the UI thread and only the latest frame and text are retained. Decisions consume a fresh observation when available, otherwise a one-shot screenshot. Capture stops at task end/cancellation. Continuous semantic reasoning over frames and local Whisper streaming remain future work.

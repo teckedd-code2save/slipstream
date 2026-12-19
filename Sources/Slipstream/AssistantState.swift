@@ -21,7 +21,13 @@ import SlipstreamCore
     @Published var includeScreen = false
     @Published var pending: Proposal?
     @Published var pendingTarget: DesktopTarget?
-    @Published var lastPID: pid_t?
+    @Published var lastPID: pid_t? {
+        didSet {
+            if oldValue != lastPID, let taskPID, taskPID != lastPID {
+                liveScreen.stop()
+            }
+        }
+    }
     @Published var appearance: String { didSet { UserDefaults.standard.set(appearance, forKey: "appearance"); applyAppearance() } }
     @Published var speak: Bool { didSet { UserDefaults.standard.set(speak, forKey: "speak") } }
     @Published var shortcut: String { didSet { UserDefaults.standard.set(shortcut, forKey: "shortcut") } }
@@ -40,6 +46,7 @@ import SlipstreamCore
     private var execution: ExecutionSession?
     private var taskPID: pid_t?
     private var perception: Task<Void, Never>?
+    private let liveScreen = LiveScreen()
     private var nativeOnly = false
     private var recorder: AVAudioRecorder?
     private let liveSpeech = LiveSpeech()
@@ -159,7 +166,7 @@ import SlipstreamCore
         audio = nil
         let token = UUID(); generation = token; phase = "transcribing"
         work = Task {
-            defer { try? FileManager.default.removeItem(at: file); if generation == token { work = nil; if phase != "approval" { phase = "idle" } } }
+            defer { try? FileManager.default.removeItem(at: file); if generation == token { work = nil; if phase != "approval" { phase = "idle"; liveScreen.stop() } } }
             do { let text = try await runtime.transcribe(file); try Task.checkCancellation(); guard generation == token else { return }
                 prompt = text; response = "Review the transcript, then press Return."
             } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription } }
@@ -196,14 +203,21 @@ import SlipstreamCore
         }
     }
     private func finishWork(_ token: UUID) {
-        if generation == token { work = nil; if phase != "approval" { phase = "idle" } }
+        if generation == token { work = nil; if phase != "approval" { phase = "idle"; liveScreen.stop() } }
     }
     private func proposeNext(token: UUID, native: NativeCommand? = nil) async throws {
         guard let task = execution else { return }
         var ctx = DesktopContext(text: "Screen context off.", targets: [], image: nil)
         if includeScreen && (useScreen || useAccessibility), let pid = taskPID {
+            let title = useAccessibility && Access.accessibility.granted ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+            if useScreen && native == nil {
+                await liveScreen.start(pid: pid, title: title, vision: profile.vision)
+            }
+            try Task.checkCancellation()
+            guard generation == token else { return }
             ctx = try await Desktop.collect(pid: pid, withVision: native == nil && profile.vision, includeScreen: true,
-                                              allowScreen: native == nil && useScreen, allowAX: useAccessibility)
+                                              allowScreen: native == nil && useScreen, allowAX: useAccessibility,
+                                              liveObservation: liveScreen.observation(pid: pid, title: title))
         }
         try Task.checkCancellation()
         let request = DecisionRequest(objective: task.objective, context: ctx.text, image: ctx.image, candidates: ctx.candidates, history: task.history)
@@ -283,7 +297,7 @@ import SlipstreamCore
         }
     }
     func cancel() {
-        generation = UUID(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil; recorder?.stop(); recorder = nil
+        generation = UUID(); liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil; recorder?.stop(); recorder = nil
         if let audio { try? FileManager.default.removeItem(at: audio) }; audio = nil
         liveSpeech.stop(); liveRecording = false; liveTranscript = ""; speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"
     }
