@@ -26,7 +26,7 @@ A native, open-source, local-first AI assistant that understands your voice and 
 Slipstream brings a small, summonable glass assistant to macOS. No permanent dashboard, no account, no API key, and no cloud inference. The application combines native system capabilities with locally downloaded models.
 
 - **Local-first:** hardware-aware model setup, resumable downloads and model reuse across app updates.
-- **Voice:** on-device partial transcription where Apple Speech supports it; local Whisper fallback.
+- **Voice:** explicitly enabled hands-free listening, live captions, automatic turn submission, spoken answers, and a local Whisper chunk fallback.
 - **Live screen context:** opt-in window capture, incremental OCR and optional multimodal reasoning.
 - **Native commands:** simple application launches and exact accessibility commands bypass inference.
 - **Controlled execution:** proposed accessibility actions require confirmation; stale targets, repeated actions and unobserved effects stop the task.
@@ -57,7 +57,7 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 | `replace text in "Search" with "hello"` | Exact accessibility target, with confirmation |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Use the window icon to attach the previously active application's front window. The microphone button starts and stops recording; review the transcript before submitting. Stop an active request from the bubble or menu bar. Drag the S logo to move the bubble; press Escape, click its close button, click outside or switch apps to dismiss it. Settings and setup dismiss the bubble before opening. Accessibility requires Privacy & Security → Accessibility; System & App Protection Override is not needed.
+Use the window icon to attach the previously active application's front window. Start a listening session with the microphone button or menu bar. Speak naturally while the bubble is visible; Slipstream submits at the end of your utterance and listens again after replying. When the bubble is hidden, say “Slipstream” or “Hey Slipstream” before your request. Say “stop listening” or use the menu bar to end the session. The menu bar shows an active microphone. Voice requests use the previously active window by default when permission is granted; change this in Settings. Say “confirm” or “cancel” for proposed accessibility actions. Stop an active request from the bubble or menu bar. Drag the S logo to move the bubble; press Escape, click its close button, click outside or switch apps to dismiss it. Settings and setup dismiss the bubble before opening. Accessibility requires Privacy & Security → Accessibility; System & App Protection Override is not needed.
 
 ## Local models
 
@@ -86,7 +86,7 @@ flowchart LR
     O --> D
 ```
 
-Read the [architecture guide](docs/ARCHITECTURE.md), [device test checklist](docs/DEVICE_TESTS.md), and [roadmap](ROADMAP.md). Dedicated decision-model inference, continuous semantic event detection and streaming Whisper are planned, not shipped.
+Read the [architecture guide](docs/ARCHITECTURE.md), [device test checklist](docs/DEVICE_TESTS.md), and [roadmap](ROADMAP.md). Dedicated decision-model inference, continuous semantic screen-change detection and fully streaming Whisper are planned; the fallback currently decodes short audio chunks.
 
 ## Build from source
 

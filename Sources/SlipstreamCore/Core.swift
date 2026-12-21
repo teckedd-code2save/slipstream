@@ -71,9 +71,10 @@ public struct DecisionRequest: Sendable {
     public let image: Data?
     public let candidates: [DecisionCandidate]
     public let history: [String]
-    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = []) {
+    public let conversation: String
+    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "") {
         self.objective = objective; self.context = context; self.image = image
-        self.candidates = candidates; self.history = history
+        self.candidates = candidates; self.history = history; self.conversation = conversation
     }
     public func validated(_ proposal: Proposal) -> Bool {
         var allowed: [Int: ActionKind] = [:]
@@ -96,10 +97,14 @@ public enum NativeCommand: Equatable, Sendable {
     public static func parse(_ input: String) -> Self? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
+        let appCommand = lower.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
         let apps = ["safari": "com.apple.Safari", "finder": "com.apple.finder",
                     "calculator": "com.apple.calculator", "textedit": "com.apple.TextEdit",
-                    "notes": "com.apple.Notes", "calendar": "com.apple.iCal"]
-        if lower.hasPrefix("open "), let app = apps[String(lower.dropFirst(5))] { return .openApplication(app) }
+                    "notes": "com.apple.Notes", "calendar": "com.apple.iCal",
+                    "mail": "com.apple.mail", "messages": "com.apple.MobileSMS", "maps": "com.apple.Maps",
+                    "photos": "com.apple.Photos", "reminders": "com.apple.reminders", "music": "com.apple.Music",
+                    "contacts": "com.apple.AddressBook", "preview": "com.apple.Preview", "system settings": "com.apple.systempreferences"]
+        if appCommand.hasPrefix("open "), let app = apps[String(appCommand.dropFirst(5))] { return .openApplication(app) }
         if lower.hasPrefix("press "), let label = quoted(String(trimmed.dropFirst(6))) { return .press(label) }
         if lower.hasPrefix("replace text in "), let range = trimmed.range(of: " with ", options: [.caseInsensitive]),
            let label = quoted(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 16)..<range.lowerBound])),
@@ -135,8 +140,8 @@ public struct ExecutionSession: Sendable {
     public let maximumSteps: Int
     public private(set) var history: [String] = []
     private var used: Set<String> = []
-    public init(objective: String, maximumSteps: Int = 4) {
-        self.objective = objective; self.maximumSteps = max(1, min(4, maximumSteps))
+    public init(objective: String, maximumSteps: Int = 8) {
+        self.objective = objective; self.maximumSteps = max(1, min(12, maximumSteps))
     }
     public var canContinue: Bool { history.count < maximumSteps }
     public func canPropose(_ proposal: Proposal, label: String) -> Bool {
@@ -150,4 +155,38 @@ public struct ExecutionSession: Sendable {
     private func signature(_ p: Proposal, _ label: String) -> String {
         "\(p.action.rawValue)|\(label.lowercased())|\(p.action == .setText ? p.text : "")"
     }
+}
+
+
+/// Background speech is addressed explicitly; visible voice sessions are conversational.
+public enum VoiceActivation {
+    public static func isWakeWord(_ transcript: String) -> Bool {
+        let value = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return ["slipstream", "slip stream", "hey slipstream", "hey slip stream"].contains(value)
+    }
+    public static func command(from transcript: String) -> String? {
+        let value = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        for name in ["hey slipstream", "hey slip stream", "slipstream", "slip stream"] {
+            guard let prefix = value.range(of: name, options: [.anchored, .caseInsensitive]) else { continue }
+            let suffix = String(value[prefix.upperBound...])
+            guard let first = suffix.unicodeScalars.first, separators.contains(first) else { continue }
+            let command = suffix.trimmingCharacters(in: separators)
+            if !command.isEmpty { return command }
+        }
+        return nil
+    }
+}
+
+/// Volatile context only. Never persists desktop screenshots, transcripts or history.
+public struct ConversationMemory {
+    private var turns: [String] = []
+    public init() {}
+    public mutating func record(question: String, answer: String) {
+        let entry = "User: \(question.prefix(450))\nAssistant: \(answer.prefix(650))"
+        turns.append(entry)
+        if turns.count > 4 { turns.removeFirst(turns.count - 4) }
+    }
+    public var context: String { String(turns.joined(separator: "\n\n").suffix(2400)) }
+    public mutating func clear() { turns.removeAll() }
 }

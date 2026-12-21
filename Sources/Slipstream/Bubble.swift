@@ -44,20 +44,36 @@ struct BubbleView: View {
                     else if !state.prompt.isEmpty && state.phase == "idle" { state.submit() }
                     else { state.toggleMic() }
                 } label: {
-                    Image(systemName:state.phase != "idle" ? "stop.fill" : state.prompt.isEmpty ? "mic.fill" : "arrow.up")
+                    Image(systemName:state.phase != "idle" || (state.activeListening && state.prompt.isEmpty) ? "stop.fill" : state.prompt.isEmpty ? "mic.fill" : "arrow.up")
                         .font(.system(size:17,weight:.medium)).frame(width:46,height:46).background(.primary.opacity(0.10),in:Circle())
-                }.buttonStyle(.plain).accessibilityLabel(state.phase == "listening" ? "Stop and transcribe" : state.phase != "idle" ? "Cancel" : state.prompt.isEmpty ? "Record voice" : "Submit")
+                }.buttonStyle(.plain).accessibilityLabel(state.phase == "listening" ? "Stop and transcribe" : state.phase != "idle" ? "Cancel" : state.prompt.isEmpty ? (state.activeListening ? "Stop active listening" : "Start active listening") : "Submit")
                 Button(action:onDismiss) {
                     Image(systemName:"xmark").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
                         .frame(width:24,height:32).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("Dismiss Slipstream (Esc)").accessibilityLabel("Dismiss Slipstream")
             }.padding(.horizontal,16).frame(height:82)
+            if state.activeListening {
+                Divider().padding(.horizontal,20)
+                VStack(alignment:.leading,spacing:6) {
+                    HStack(spacing:8) {
+                        Circle().fill(Color.red).frame(width:7,height:7)
+                        Text(state.listeningStatus.isEmpty ? "Active listening" : state.listeningStatus).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Stop listening") { state.stopActiveListening() }.buttonStyle(.borderless).font(.caption)
+                    }
+                    if !state.activeTranscript.isEmpty {
+                        Text(state.activeTranscript).font(.system(size:13)).lineLimit(3).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                    } else {
+                        Text("Speak naturally. Say “Slipstream” when the window is hidden.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.padding(.horizontal,18).padding(.vertical,8)
+            }
             if let proposal = state.pending, let target = state.pendingTarget {
                 Divider().padding(.horizontal,20)
                 VStack(alignment:.leading,spacing:10) {
                     Text(proposal.action == .press ? "Press “\(target.label)”?" : "Replace text in “\(target.label)”?").font(.headline)
                     Text(proposal.text.isEmpty ? "The action will be sent to the target application." : proposal.text).font(.system(size:13)).lineLimit(5)
-                    HStack { Spacer(); Button("Cancel") { state.cancel() }; Button("Confirm") { state.confirm() }.buttonStyle(.borderedProminent).tint(lavender) }
+                    HStack { if state.activeListening { Text("Say confirm or cancel").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Cancel") { state.cancel() }; Button("Confirm") { state.confirm() }.buttonStyle(.borderedProminent).tint(lavender) }
                 }.padding(18)
             } else if !state.response.isEmpty {
                 Divider().padding(.horizontal,20)

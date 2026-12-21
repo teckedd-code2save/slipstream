@@ -53,6 +53,17 @@ import SlipstreamCore
     private let liveSpeech = LiveSpeech()
     private var liveRecording = false
     @Published var liveTranscript = ""
+    @Published var activeListening = false
+    @Published var activeTranscript = ""
+    @Published var listeningStatus = ""
+    @Published var voiceWindowContext: Bool { didSet { UserDefaults.standard.set(voiceWindowContext, forKey: "voiceWindowContext") } }
+    var bubbleVisible = false
+    var onShowBubble: (() -> Void)?
+    private var activeSpeech: ActiveSpeechSession?
+    private var listeningTask: Task<Void, Never>?
+    private var listeningID = UUID()
+    private var memory = ConversationMemory()
+    func clearConversation() { cancel(); memory.clear(); prompt = ""; response = ""; activeTranscript = "" }
     private var audio: URL?
     private let speech = AVSpeechSynthesizer()
     init() {
@@ -65,6 +76,7 @@ import SlipstreamCore
         useMicrophone = defaults.object(forKey:"useMicrophone") as? Bool ?? true
         useScreen = defaults.object(forKey:"useScreen") as? Bool ?? true
         useAccessibility = defaults.object(forKey:"useAccessibility") as? Bool ?? true
+        voiceWindowContext = defaults.object(forKey:"voiceWindowContext") as? Bool ?? true
     }
     func applyAppearance() {
         NSApp.appearance = appearance == "System" ? nil : NSAppearance(named: appearance == "Dark" ? .darkAqua : .aqua)
@@ -74,7 +86,7 @@ import SlipstreamCore
     }
     func setPermission(_ access: Access, enabled: Bool) {
         switch access { case .microphone: useMicrophone = enabled; case .screen: useScreen = enabled; case .accessibility: useAccessibility = enabled }
-        if !enabled { cancel(); if access != .microphone { includeScreen = false } }
+        if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access != .microphone { includeScreen = false } }
         else { Task { await access.request(); permissionsRevision += 1 } }
     }
     func setLogin(_ value: Bool) {
@@ -127,7 +139,89 @@ import SlipstreamCore
         guard !installing, work == nil else { return }
         Task { do { try await runtime.remove(value.model); await refresh() } catch { notice = error.localizedDescription } }
     }
+    func toggleActiveListening() {
+        if activeListening { stopActiveListening(); return }
+        guard useMicrophone, !installing, work == nil, pending == nil else {
+            notice = "Enable the microphone and finish the current task first."; return
+        }
+        let id = UUID(); listeningID = id
+        let session = ActiveSpeechSession(); activeSpeech = session
+        activeListening = true; activeTranscript = ""; listeningStatus = "Starting microphone"
+        listeningTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.listeningID == id {
+                    self.activeListening = false; self.activeSpeech = nil; self.listeningTask = nil
+                    self.activeTranscript = ""; self.listeningStatus = ""
+                }
+            }
+            if !Access.microphone.granted { await Access.microphone.request() }
+            guard !Task.isCancelled, self.listeningID == id, self.useMicrophone, Access.microphone.granted else {
+                if self.listeningID == id { self.notice = "Microphone access is unavailable. Grant it in System Settings."; self.response = self.notice }
+                return
+            }
+            do {
+                try await session.run(runtime: self.runtime, allowed: { [weak self] in
+                    guard let self else { return false }
+                    return self.listeningID == id && self.activeListening && self.useMicrophone && Access.microphone.granted
+                }, paused: { [weak self] in
+                    guard let self else { return true }
+                    return self.installing || self.work != nil || (self.phase != "idle" && self.phase != "approval") || self.speech.isSpeaking
+                }, status: { [weak self] value in
+                    guard let self, self.listeningID == id else { return }
+                    if self.listeningStatus != value { self.listeningStatus = value }
+                }, partial: { [weak self] text in
+                    guard let self, self.listeningID == id else { return }
+                    self.activeTranscript = text
+                }, utterance: { [weak self] text in
+                    guard let self, self.listeningID == id, self.activeListening else { return }
+                    self.handleUtterance(text)
+                })
+                if self.listeningID == id && !Task.isCancelled && !Access.microphone.granted {
+                    self.notice = "Listening stopped because microphone access was revoked."
+                }
+            } catch is CancellationError {} catch {
+                if self.listeningID == id { self.notice = error.localizedDescription; self.response = error.localizedDescription }
+            }
+        }
+    }
+    func stopActiveListening() {
+        listeningID = UUID()
+        listeningTask?.cancel(); listeningTask = nil
+        activeSpeech?.stop(); activeSpeech = nil
+        activeListening = false; activeTranscript = ""; listeningStatus = ""
+    }
+    private func handleUtterance(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        activeTranscript = clean
+        // A visible, explicitly started conversation accepts natural speech.
+        // In the background, require the assistant's name to avoid ambient requests.
+        if VoiceActivation.isWakeWord(clean) { if phase == "idle" { onShowBubble?() }; return }
+        let addressed = VoiceActivation.command(from: clean)
+        guard let command = addressed ?? (bubbleVisible ? clean : nil) else { return }
+        let lower = command.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+        if lower == "stop listening" { stopActiveListening(); return }
+        if phase == "approval" {
+            if lower == "confirm" || lower == "confirm action" { confirm() }
+            else if lower == "cancel" || lower == "cancel action" { cancel() }
+            return
+        }
+        guard phase == "idle", work == nil, pending == nil else { return }
+        // Do not overwrite a separately typed draft.
+        guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        onShowBubble?()
+        includeScreen = voiceWindowContext && ((useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted))
+        prompt = String(command.prefix(4000))
+        submit()
+    }
     func toggleMic() {
+        if activeListening { stopActiveListening(); return }
+        toggleActiveListening()
+    }
+    // Retained for manual recording clients; the normal microphone button uses
+    // the hands-free session above.
+    func toggleManualMic() {
         if phase == "listening" { finishRecording(); return }
         if work != nil || pending != nil { cancel(); return }
         guard !installing else { response = "Finish or pause model installation first."; return }
@@ -189,7 +283,7 @@ import SlipstreamCore
         guard native != nil || (ready && !installing) else { onShowSetup?(); return }
         speech.stopSpeaking(at: .immediate)
         let token = UUID(); generation = token; phase = "thinking"; response = ""; prompt = ""
-        execution = ExecutionSession(objective: input, maximumSteps: native == nil ? 4 : 1)
+        execution = ExecutionSession(objective: input, maximumSteps: native == nil ? 8 : 1)
         taskPID = lastPID
         nativeOnly = native != nil
         work = Task {
@@ -200,7 +294,7 @@ import SlipstreamCore
                         guard NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser) else {
                             throw RuntimeError.message("Finder could not open your home folder.")
                         }
-                        response = "Opened Finder."; execution = nil; return
+                        response = "Opened Finder."; memory.record(question: input, answer: response); if activeListening || speak { speech.speak(AVSpeechUtterance(string: response)) }; execution = nil; return
                     }
                     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
                         throw RuntimeError.message("That application is not installed.")
@@ -208,6 +302,8 @@ import SlipstreamCore
                     let application = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                     try Task.checkCancellation(); guard generation == token else { return }
                     response = application.isTerminated ? "The application exited." : "Opened \(application.localizedName ?? "application")."
+                    memory.record(question: input, answer: response)
+                    if activeListening || speak { speech.speak(AVSpeechUtterance(string: response)) }
                     execution = nil
                 } else {
                     if native != nil && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
@@ -223,8 +319,12 @@ import SlipstreamCore
     }
     private func proposeNext(token: UUID, native: NativeCommand? = nil) async throws {
         guard let task = execution else { return }
-        var ctx = DesktopContext(text: "Screen context off.", targets: [], image: nil)
-        if includeScreen && (useScreen || useAccessibility), let pid = taskPID {
+        var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
+        if includeScreen {
+            guard (useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted) else {
+                throw RuntimeError.message("Front-window context is enabled, but macOS has not granted screen recording or Accessibility. Open Slipstream Settings → Privacy.")
+            }
+            guard let pid = taskPID else { throw RuntimeError.message("No other app is focused. Switch to the app you want Slipstream to use.") }
             let title = useAccessibility && Access.accessibility.granted ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
             if useScreen && native == nil {
                 await liveScreen.start(pid: pid, title: title, vision: profile.vision)
@@ -236,7 +336,7 @@ import SlipstreamCore
                                               liveObservation: liveScreen.observation(pid: pid, title: title))
         }
         try Task.checkCancellation()
-        let request = DecisionRequest(objective: task.objective, context: ctx.text, image: ctx.image, candidates: ctx.candidates, history: task.history)
+        let request = DecisionRequest(objective: task.objective, context: ctx.text, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context)
         let proposed: Proposal
         if let native {
             guard let exact = native.proposal(candidates: ctx.candidates) else {
@@ -252,13 +352,15 @@ import SlipstreamCore
         if proposed.action == .answer {
             let evidence = task.history.isEmpty ? "" : "Observed steps:\n" + task.history.joined(separator: "\n") + "\n\n"
             response = evidence + proposed.text
-            if speak { speech.speak(AVSpeechUtterance(string: proposed.text)) }
+            memory.record(question: task.objective, answer: proposed.text)
+            if speak || activeListening { speech.speak(AVSpeechUtterance(string: proposed.text)) }
             execution = nil
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
             guard task.canPropose(proposed, label: target.label) else { throw RuntimeError.message("Stopped: repeated action or step limit. Check the application.") }
             guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
             pending = proposed; pendingTarget = target; phase = "approval"
             watchTarget(target, token: token)
+            if activeListening { speech.speak(AVSpeechUtterance(string: "Ready to \(proposed.action == .press ? "press" : "edit") \(target.label). Say confirm or cancel.")) }
         }
     }
     private func watchTarget(_ target: DesktopTarget, token: UUID) {
@@ -317,5 +419,5 @@ import SlipstreamCore
         if let audio { try? FileManager.default.removeItem(at: audio) }; audio = nil
         liveSpeech.stop(); liveRecording = false; liveTranscript = ""; speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"
     }
-    func close() { cancel(); installTask?.cancel(); runtime.stop() }
+    func close() { stopActiveListening(); cancel(); memory.clear(); installTask?.cancel(); runtime.stop() }
 }

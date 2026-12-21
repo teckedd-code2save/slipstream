@@ -93,10 +93,11 @@ struct SettingsView: View {
             SectionTitle(title:"Voice",subtitle:"Speak naturally, with on-device transcription.")
             GlassGroup {
                 LineRow(title:"Spoken responses") { Toggle("Spoken responses",isOn:$state.speak).labelsHidden().toggleStyle(.switch) }
-                Divider(); LineRow(title:"Speech model") { Text("Whisper Base · multilingual").foregroundStyle(.secondary) }
+                Divider(); LineRow(title:"Front-window context during voice") { Toggle("Front-window context during voice",isOn:$state.voiceWindowContext).labelsHidden().toggleStyle(.switch) }
+                Divider(); LineRow(title:"Speech model") { Text("Apple Speech · Whisper Base fallback").foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
-            Text("Tap the microphone to start recording, then tap again to transcribe. Review the transcript before submitting.").foregroundStyle(.secondary).font(.caption)
+            Text("Start a listening session with the microphone or menu bar. Speech is transcribed and submitted automatically after a pause. When Slipstream is hidden, address it by name. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
         }
     }
     var privacy: some View {
@@ -109,7 +110,7 @@ struct SettingsView: View {
                 Divider()
                 LineRow(title:"Screen context") { Text("Opt in per request").foregroundStyle(.secondary) }
             }
-            Text("No persistent chat history or telemetry. Model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
+            Text("Conversation context is held in memory only and can be cleared from the menu bar. No persistent chat history or telemetry. Model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
         }
     }
     var about: some View {

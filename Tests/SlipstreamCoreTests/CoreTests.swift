@@ -55,3 +55,26 @@ extension CoreTests {
         XCTAssertFalse(DecisionRequest(objective: "", context: "", image: nil, candidates: [a,a]).validated(p))
     }
 }
+
+extension CoreTests {
+    func testVoiceAddressing() {
+        XCTAssertTrue(VoiceActivation.isWakeWord("Hey Slipstream!"))
+        XCTAssertFalse(VoiceActivation.isWakeWord("Slipstream open Safari"))
+        XCTAssertEqual(VoiceActivation.command(from: "Hey Slipstream, open Safari."), "open Safari")
+        XCTAssertEqual(VoiceActivation.command(from: "Slip Stream confirm"), "confirm")
+        XCTAssertNil(VoiceActivation.command(from: "I heard Slipstream can open Safari"))
+        XCTAssertNil(VoiceActivation.command(from: "Slipstreaming open Safari"))
+        XCTAssertNil(VoiceActivation.command(from: "Slipstream"))
+        XCTAssertEqual(NativeCommand.parse("Open Safari."), .openApplication("com.apple.Safari"))
+    }
+    func testConversationMemoryIsBoundedAndClearable() {
+        var memory = ConversationMemory()
+        for index in 0..<10 { memory.record(question: "Question \(index)", answer: "Answer \(index)") }
+        XCTAssertFalse(memory.context.contains("Question 0"))
+        XCTAssertTrue(memory.context.contains("Question 9"))
+        XCTAssertLessThanOrEqual(memory.context.count, 2400)
+        memory.clear()
+        XCTAssertTrue(memory.context.isEmpty)
+        XCTAssertEqual(ExecutionSession(objective: "multi-step", maximumSteps: 100).maximumSteps, 12)
+    }
+}

@@ -59,6 +59,16 @@ struct DesktopContext {
         return AXUIElementCopyAttributeValue(element, key as CFString, &raw) == .success ? raw : nil
     }
     static func string(_ e: AXUIElement, _ key: String) -> String { attribute(e, key) as? String ?? "" }
+    private static let pressRoles = ["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXTab"]
+    private static let textRoles = ["AXTextField", "AXTextArea", "AXComboBox"]
+    private static func targetLabel(_ node: AXUIElement) -> String {
+        let labels = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute, "AXIdentifier"].map { string(node, $0) }
+        if let label = labels.first(where: { !$0.isEmpty }) { return label }
+        if textRoles.contains(string(node, kAXRoleAttribute)), (attribute(node, kAXFocusedAttribute) as? Bool) == true {
+            return "Focused text field"
+        }
+        return ""
+    }
     static func focusedWindow(_ pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         guard let raw = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
@@ -72,6 +82,9 @@ struct DesktopContext {
         var rows: [String] = ["Application: \(app.localizedName ?? "Unknown")"]
         var targets: [DesktopTarget] = []
         let window = allowAX && Access.accessibility.granted ? focusedWindow(pid) : nil
+        if !allowAX { rows.append("Accessibility is disabled in Slipstream.") }
+        else if !Access.accessibility.granted { rows.append("Accessibility permission not granted; computer actions unavailable until granted in System Settings.") }
+        else if window == nil { rows.append("No accessible focused window; activate the target app.") }
         if let window {
             rows.append("Window: \(string(window, kAXTitleAttribute).prefix(160))")
             var visited = 0
@@ -80,7 +93,7 @@ struct DesktopContext {
                 visited += 1
                 let role = string(node, kAXRoleAttribute)
                 let subrole = string(node, kAXSubroleAttribute)
-                let label = [string(node, kAXTitleAttribute), string(node, kAXDescriptionAttribute), string(node, kAXHelpAttribute)].first(where: { !$0.isEmpty }) ?? ""
+                let label = targetLabel(node)
                 if subrole == "AXSecureTextField" || role == "AXSecureTextField" { return }
                 if role == "AXStaticText" {
                     let value = label.isEmpty ? string(node, kAXValueAttribute) : label
@@ -91,8 +104,8 @@ struct DesktopContext {
                 let enabled = (attribute(node, kAXEnabledAttribute) as? Bool) ?? true
                 var settable: DarwinBoolean = false
                 AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable)
-                let kind: ActionKind? = enabled && ["AXTextField", "AXTextArea"].contains(role) && settable.boolValue ? .setText :
-                    enabled && ["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton"].contains(role) && (actions as? [String] ?? []).contains(kAXPressAction) ? .press : nil
+                let kind: ActionKind? = enabled && textRoles.contains(role) && settable.boolValue ? .setText :
+                    enabled && pressRoles.contains(role) && (actions as? [String] ?? []).contains(kAXPressAction) ? .press : nil
                 if let kind, !label.isEmpty {
                     let id = targets.count + 1
                     targets.append(DesktopTarget(id: id, element: node, kind: kind, label: String(label.prefix(160)), pid: pid, window: window))
@@ -104,8 +117,10 @@ struct DesktopContext {
             }
             visit(window, depth: 0)
         }
+        if allowAX && Access.accessibility.granted && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
         var png: Data?
         if allowScreen && Access.screen.granted {
+            do {
             let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? ""
             if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
                Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
@@ -127,15 +142,17 @@ struct DesktopContext {
                 let recognized = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
                 rows.append("OCR: \(recognized.prefix(6000))")
                 if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
-            }
-        }
+            } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
+            } catch is CancellationError { throw CancellationError() }
+            catch { rows.append("Window capture unavailable; using accessible controls only.") }
+        } else if allowScreen { rows.append("Screen recording permission not granted.") }
         return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
     }
     static func isStillValid(_ target: DesktopTarget) -> Bool {
         let role = string(target.element, kAXRoleAttribute)
         guard !role.isEmpty, role != "AXSecureTextField", string(target.element, kAXSubroleAttribute) != "AXSecureTextField",
               (attribute(target.element, kAXEnabledAttribute) as? Bool) != false else { return false }
-        let label = [string(target.element, kAXTitleAttribute), string(target.element, kAXDescriptionAttribute), string(target.element, kAXHelpAttribute)].first(where: { !$0.isEmpty }) ?? ""
+        let label = targetLabel(target.element)
         return String(label.prefix(160)) == target.label
     }
     static func execute(_ target: DesktopTarget, proposal: Proposal) throws -> ActionEvidence {
@@ -149,11 +166,11 @@ struct DesktopContext {
         }
         let role = string(target.element, kAXRoleAttribute)
         guard proposal.action == target.kind,
-              (proposal.action == .press && ["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton"].contains(role)) ||
-              (proposal.action == .setText && ["AXTextField", "AXTextArea"].contains(role)) else {
+              (proposal.action == .press && pressRoles.contains(role)) ||
+              (proposal.action == .setText && textRoles.contains(role)) else {
             throw RuntimeError.message("The action is no longer available.")
         }
-        let currentLabel = [string(target.element, kAXTitleAttribute), string(target.element, kAXDescriptionAttribute), string(target.element, kAXHelpAttribute)].first(where: { !$0.isEmpty }) ?? ""
+        let currentLabel = targetLabel(target.element)
         guard String(currentLabel.prefix(160)) == target.label else { throw RuntimeError.message("Target label changed. Ask again.") }
         let result: AXError
         switch proposal.action {

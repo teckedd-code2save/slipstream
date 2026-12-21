@@ -20,12 +20,15 @@ final class BubblePanel: NSPanel {
     var settings: NSWindow?
     var cancellables = Set<AnyCancellable>()
     var observer: NSObjectProtocol?
+    var sleepObservers: [NSObjectProtocol] = []
+    var listeningItem: NSMenuItem?
     var localMouseMonitor: Any?
     var globalMouseMonitor: Any?
     var hotkey: EventHotKeyRef?
     var handler: EventHandlerRef?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory); state.applyAppearance()
+        state.onShowBubble = { [weak self] in self?.showBubble() }
         state.onShowSettings = { [weak self] in self?.showSettings() }
         state.onShowSetup = { [weak self] in self?.showSetup() }
         state.onReady = { [weak self] in self?.setup?.orderOut(nil); self?.showBubble() }
@@ -34,11 +37,28 @@ final class BubblePanel: NSPanel {
         let menu = NSMenu()
         for (title,action,key) in [("Open Slipstream",#selector(toggleBubble),""),
             ("Settings…",#selector(showSettings),","),("Set up local models…",#selector(showSetup),""),
+            ("Start active listening",#selector(toggleListening),""),
+            ("Clear conversation",#selector(clearConversation),""),
             ("Stop current task",#selector(stopTask),""),
             ("Quit Slipstream",#selector(quit),"q")] {
             let item = NSMenuItem(title:title,action:action,keyEquivalent:key); item.target = self; menu.addItem(item)
+            if action == #selector(toggleListening) { listeningItem = item }
         }
         statusItem?.menu = menu
+        state.$activeListening.removeDuplicates().sink { [weak self] enabled in
+            Task { @MainActor in
+                guard let self else { return }
+                self.listeningItem?.title = enabled ? "Stop active listening" : "Start active listening"
+                self.statusItem?.button?.image = enabled ? NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Slipstream listening session active") : self.markImage()
+                self.statusItem?.button?.toolTip = enabled ? "Slipstream — microphone session active" : "Slipstream"
+            }
+        }.store(in:&cancellables)
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            let token = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.state.stopActiveListening(); self?.state.cancel() }
+            }
+            sleepObservers.append(token)
+        }
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         observer = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main) { [weak self] n in
             guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
@@ -90,10 +110,10 @@ final class BubblePanel: NSPanel {
     func dismissBubble() {
         guard panel?.isVisible == true else { return }
         stopOutsideMonitoring()
-        state.cancel()
-        state.response = ""
-        state.prompt = ""
-        state.includeScreen = false
+        state.bubbleVisible = false
+        if !state.activeListening || state.phase == "approval" || state.phase == "listening" || state.phase == "transcribing" {
+            state.cancel(); state.response = ""; state.prompt = ""; state.includeScreen = false
+        }
         panel?.orderOut(nil)
     }
     private func startOutsideMonitoring() {
@@ -121,6 +141,8 @@ final class BubblePanel: NSPanel {
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor); self.globalMouseMonitor = nil }
     }
     func showBubble() {
+        if panel?.isVisible == true { return }
+        state.bubbleVisible = true
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {
             let p = BubblePanel(contentRect:NSRect(x:0,y:0,width:470,height:106),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -155,22 +177,28 @@ final class BubblePanel: NSPanel {
         return w
     }
     @objc func showSetup() {
-        dismissBubble()
+        state.stopActiveListening(); dismissBubble()
         settings?.orderOut(nil)
         if setup == nil { setup = makeWindow(title:"Set up Slipstream",size:NSSize(width:850,height:640),content:SetupView(state:state)) }
         NSApp.activate(ignoringOtherApps:true); setup?.makeKeyAndOrderFront(nil); setup?.orderFrontRegardless()
     }
     @objc func showSettings() {
-        dismissBubble()
+        state.stopActiveListening(); dismissBubble()
         setup?.orderOut(nil)
         if settings == nil { settings = makeWindow(title:"Slipstream Settings",size:NSSize(width:850,height:650),content:SettingsView(state:state)) }
         NSApp.activate(ignoringOtherApps:true); settings?.makeKeyAndOrderFront(nil); settings?.orderFrontRegardless()
     }
-    @objc func stopTask() { state.cancel(); state.response = "Stopped." }
+    @objc func toggleListening() {
+        if state.activeListening { state.stopActiveListening() }
+        else { showBubble(); state.toggleActiveListening() }
+    }
+    @objc func clearConversation() { state.clearConversation() }
+    @objc func stopTask() { state.stopActiveListening(); state.cancel(); state.response = "Stopped." }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
         stopOutsideMonitoring(); state.close(); if let hotkey { UnregisterEventHotKey(hotkey) }; if let handler { RemoveEventHandler(handler) }
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        for token in sleepObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
     }
 }
 @main struct SlipstreamApp {
