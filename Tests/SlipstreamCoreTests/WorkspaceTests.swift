@@ -33,7 +33,7 @@ final class WorkspaceTests: XCTestCase {
         let direct = WorkspaceStep(.open, app: "Rider")
         XCTAssertEqual(ActionGate.workspace([direct], inferred: false), .allow)
         XCTAssertEqual(ActionGate.workspace([direct], inferred: true), .confirm)
-        XCTAssertEqual(ActionGate.workspace([direct,.init(.quit,app:"Safari")], inferred:false), .confirm)
+        XCTAssertEqual(ActionGate.workspace([direct,.init(.quit,app:"Xcode")], inferred:false), .allow)
         let invalid: [[WorkspaceStep]] = [[],[.init(.open,app:"/tmp/a.app")],
             [.init(.open,app:"file:malicious")],[.init(.quit,app:"Slipstream")],
             [.init(.focus,app:"Rider",query:"extra")],[.init(.search,app:"Chrome",query:"API key abc")],
@@ -97,5 +97,13 @@ extension WorkspaceTests {
             XCTAssertFalse(task.canPropose(action,label:"Next",scene:scene))
         }
         XCTAssertEqual(ActionGate.workspace(Array(repeating: .init(.open, app:"Notes"), count:10), inferred:false),.allow)
+    }
+}
+
+extension WorkspaceTests {
+    func testDirectBrowserQuit() throws {
+        let steps = try XCTUnwrap(WorkspacePlan.parse("Close Google Chrome"))
+        XCTAssertEqual(ActionGate.workspace(steps, inferred:false),.allow)
+        XCTAssertEqual(ActionGate.workspace(steps, inferred:true),.confirm)
     }
 }

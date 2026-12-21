@@ -5,10 +5,10 @@ public enum IntentRoute: String, Codable, Sendable {
     /// Explicit question and control forms take priority over a classifier guess.
     public static func resolve(_ input: String, prediction: Self?) -> Self {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.range(of: #"(?i)^(how (do|can|would|to|does)|what|why|where|when|who|explain|describe|summarize|tell me about|do not|don't|never)\b"#, options: .regularExpression) != nil {
+        if Phrases.starts(text, ["how do","how can","how would","how to","how does","what","why","where","when","who","explain","describe","summarize","tell me about","do not","don't","never"]) {
             return .conversation
         }
-        if text.range(of: #"(?i)^(?:please |can you |could you )?(?:click|press|replace|select|fill|type|go back|go forward)\b"#, options: .regularExpression) != nil {
+        if Phrases.starts(Phrases.request(text), Phrases.controls) {
             return .controls
         }
         return prediction ?? fallback(text)
@@ -48,7 +48,7 @@ public enum GateResult: Equatable, Sendable { case allow, confirm, block(String)
 public enum ActionGate {
     public static func workspace(_ steps: [WorkspaceStep], inferred: Bool) -> GateResult {
         guard !steps.isEmpty else { return .block("No desktop steps were supplied.") }
-        var review = inferred
+        let review = inferred
         for step in steps {
             let name = step.app.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name == step.app, name.count <= 100, name != ".", name != "..",
@@ -60,18 +60,17 @@ public enum ActionGate {
                 guard !step.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       step.query.utf8.count <= 1500, step.query.rangeOfCharacter(from: .controlCharacters) == nil,
                       step.searchURL != nil else { return .block("Provide a short, single-line web search.") }
-                if step.query.range(of: #"(?i)(password|passcode|secret|private key|api[ _-]?key|token|bearer |sk-|ghp_)"#, options: .regularExpression) != nil {
+                if Phrases.contains(step.query, ["password","passcode","secret","private key","api key","apikey","token","bearer"]) || ["sk-","ghp_"].contains(where: { step.query.lowercased().contains($0) }) {
                     return .block("Remove sensitive information before searching the web.")
                 }
             } else if !step.query.isEmpty { return .block("Unexpected arguments for an application action.") }
-            if step.kind == .quit { review = true }
         }
         return review ? .confirm : .allow
     }
     public static func control(_ proposal: Proposal, label: String, objective: String) -> GateResult {
         guard proposal.action != .answer else { return .allow }
         let name = label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.range(of: #"(?i)\b(password|passcode|one.time.code|security.code|private.key|unlock|erase|purchase|pay now|transfer funds)\b"#, options: .regularExpression) != nil {
+        if Phrases.contains(name, ["password","passcode","one time code","security code","private key","unlock","erase","purchase","pay now","transfer funds"]) {
             return .block("This control requires manual interaction.")
         }
         let direct = objective.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
@@ -86,7 +85,7 @@ public enum WorkspacePlan {
     public static func parse(_ input: String) -> [WorkspaceStep]? {
         let phrase = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty, phrase.count <= 4000, !phrase.contains("\n") else { return nil }
-        let split = phrase.replacingOccurrences(of: #"(?i)(?:,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and then|then|and)\s+)(?=(?:open|launch|switch to|focus|hide|close|quit|search|google)\s)"#, with: "\n", options: .regularExpression)
+        let split = Phrases.split(phrase).joined(separator: "\n")
         let parts = split.components(separatedBy: "\n")
         guard !parts.isEmpty else { return nil }
         var result: [WorkspaceStep] = []
@@ -103,7 +102,7 @@ public enum WorkspacePlan {
                 for name in browsers.sorted(by: { $0.count > $1.count }) where query.lowercased().hasSuffix(" in " + name) {
                     browser = name; query = String(query.dropLast(4 + name.count)); break
                 }
-                guard !query.isEmpty, query.range(of: #"(?i)\b(then|and|,)\s+(click|type|press|replace|fill|select|send)\b"#, options: .regularExpression) == nil else { return nil }
+                guard !query.isEmpty, Phrases.boundary(query, verbs: Phrases.controls + ["send"]) == nil else { return nil }
                 if let prior = result.last, prior.kind == .open, prior.app.lowercased() == browser { result.removeLast() }
                 result.append(.init(.search, app: browser, query: query))
                 continue
@@ -112,7 +111,7 @@ public enum WorkspacePlan {
             guard let (prefix, kind) = verbs.first(where: { lower.hasPrefix($0.0) }) else { return nil }
             let name = String(value.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
             guard !name.isEmpty, !name.contains("\""), name.split(separator: " ").count <= 8,
-                  name.range(of: #"(?i)\b(and|then|with|from|into|for|in|on|my project|the file|this window|this tab)\b"#, options: .regularExpression) == nil else { return nil }
+                  !Phrases.contains(name, ["and","then","with","from","into","for","in","on","my project","the file","this window","this tab"]) else { return nil }
             if browsers.contains(name.lowercased()) { browser = name.lowercased() }
             result.append(.init(kind, app: name))
         }
@@ -127,7 +126,7 @@ public struct ControlHandoff: Equatable, Sendable {
     public let objective: String
     public static func parse(_ input: String) -> Self? {
         guard input.count <= 4000,
-              let boundary = input.range(of: #"(?i)(?:,\s*(?:then\s+)?|\s+(?:and then|then|and)\s+)(?=(click|press|replace text in|select|fill|type)\s)"#, options: .regularExpression),
+              let boundary = Phrases.boundary(input, verbs: Phrases.controls),
               let steps = WorkspacePlan.parse(String(input[..<boundary.lowerBound])),
               let last = steps.last, last.kind == .open || last.kind == .focus,
               steps.allSatisfy({ $0.kind == .open || $0.kind == .focus }) else { return nil }
@@ -145,5 +144,54 @@ public enum ControlResolver {
         let matches = candidates.filter { $0.kind == .press && $0.label.caseInsensitiveCompare(name) == .orderedSame }
         if matches.count > 1 { throw RuntimeError.message("Several controls match \(name). Please choose a more specific target.") }
         return matches.first.map { Proposal(action: .press, target: $0.id, text: "Use the named control") }
+    }
+}
+
+private enum Phrases {
+    static let controls = ["click","press","replace","select","fill","type","go back","go forward","scroll","drag","right click","double click","move mouse"]
+    static func words(_ input: String) -> [Substring] {
+        input.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+    }
+    static func starts(_ input: String, _ patterns: [String]) -> Bool {
+        let tokens = words(input)
+        return patterns.contains { tokens.starts(with: words($0)) }
+    }
+    static func contains(_ input: String, _ patterns: [String]) -> Bool {
+        let tokens = words(input)
+        return patterns.contains { pattern in
+            let part = words(pattern)
+            return tokens.indices.contains { tokens[$0...].starts(with: part) }
+        }
+    }
+    static func request(_ input: String) -> String {
+        var value = input
+        for prefix in ["please ","can you ","could you ","please "] where value.lowercased().hasPrefix(prefix) {
+            value = String(value.dropFirst(prefix.count))
+        }
+        return value
+    }
+    static func boundary(_ input: String, verbs: [String]) -> Range<String.Index>? {
+        var quoted = false
+        for i in input.indices {
+            if input[i] == "\"" { quoted.toggle(); continue }
+            guard !quoted, input[i] == "," || input[i].isWhitespace else { continue }
+            let comma = input[i] == ","
+            var tail = input[input.index(after:i)...].drop(while: { $0.isWhitespace })
+            var joined = comma
+            for word in ["and ","then "] where tail.prefix(word.count).lowercased() == word {
+                joined = true
+                tail = tail.dropFirst(word.count).drop(while: { $0.isWhitespace })
+            }
+            if joined && starts(String(tail.prefix(60)),verbs) { return i..<tail.startIndex }
+        }
+        return nil
+    }
+    static func split(_ input: String) -> [String] {
+        var parts = [String](), rest = input
+        while let boundary = boundary(rest, verbs: ["open","launch","switch to","focus","hide","close","quit","search","google"]) {
+            parts.append(String(rest[..<boundary.lowerBound]))
+            rest = String(rest[boundary.upperBound...])
+        }
+        return parts + [rest]
     }
 }
