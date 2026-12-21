@@ -102,10 +102,10 @@ struct SettingsView: View {
             SectionTitle(title:"Voice",subtitle:"Speak naturally, with on-device transcription.")
             GlassGroup {
                 LineRow(title:"Spoken responses") { Toggle("Spoken responses",isOn:$state.speak).labelsHidden().toggleStyle(.switch) }
-                Divider(); LineRow(title:"Front-window context during voice") { Toggle("Front-window context during voice",isOn:$state.voiceWindowContext).labelsHidden().toggleStyle(.switch) }
+                Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
                     Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)
-                        .disabled(!state.voiceWindowContext || !state.useScreen)
+                        .disabled(!state.includeScreen || !state.useScreen)
                 }
                 Text("Tracks the active app even when the bubble is hidden. Only the latest frame stays in memory. Stop listening to end the stream.").font(.caption).foregroundStyle(.secondary)
                 Divider(); LineRow(title:"Speech model") { Picker("Speech model",selection:$preferApple) { Text("Whisper Live").tag(false); Text("Apple Speech").tag(true) }.labelsHidden().frame(width:180).foregroundStyle(.secondary) }
@@ -120,9 +120,9 @@ struct SettingsView: View {
             GlassGroup {
                 PermissionRows(state:state)
                 Divider()
-                LineRow(title:"Confirmation") { Label("Quits, inferred plans and sensitive controls",systemImage:"lock").foregroundStyle(.secondary) }
+                LineRow(title:"Confirmation") { Label("Inferred plans and sensitive controls",systemImage:"lock").foregroundStyle(.secondary) }
                 Divider()
-                LineRow(title:"Screen context") { Text(state.liveWindow && state.voiceWindowContext && state.useScreen ? "Live during voice sessions" : "Per request").foregroundStyle(.secondary) }
+                LineRow(title:"Screen context") { Text(!state.includeScreen ? "Off" : state.liveWindow && state.useScreen ? "Live during voice sessions" : "Per request").foregroundStyle(.secondary) }
             }
             Text("Conversation context is held in memory only and can be cleared from the menu bar. No persistent chat history or telemetry. Web searches send the query to Google in your browser. Model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
         }

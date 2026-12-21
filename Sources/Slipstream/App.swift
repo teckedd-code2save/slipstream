@@ -112,7 +112,7 @@ final class BubblePanel: NSPanel {
         stopOutsideMonitoring()
         state.bubbleVisible = false
         if !state.activeListening || state.phase == "approval" {
-            state.cancel(); state.response = ""; state.prompt = ""; state.includeScreen = false
+            state.cancel(); state.response = ""; state.prompt = ""
         }
         panel?.orderOut(nil)
     }

@@ -141,7 +141,7 @@ private final class AudioSink: @unchecked Sendable {
             if supplied { state.pointee = .noDataNow; return nil }
             supplied = true; state.pointee = .haveData; return buffer
         }
-        if result == .error { lock.withLock { error = true }; return }
+        if result == .error { lock.withLock { self.error = true }; return }
         guard pcm.frameLength > 0, let data = pcm.floatChannelData else { return }
         var packet = [id, pcm.frameLength].withUnsafeBytes { Data($0) }
         packet.append(Data(bytes:data[0], count:Int(pcm.frameLength)*4))
@@ -153,7 +153,7 @@ private final class AudioSink: @unchecked Sendable {
         queue.async { [self] in
             defer { lock.withLock { backlog -= 1 } }
             guard lock.withLock({ epoch == id }) else { return }
-            do { try writer.write(contentsOf: block) } catch { lock.withLock { error = true } }
+            do { try writer.write(contentsOf: block) } catch { lock.withLock { self.error = true } }
         }
     }
 }

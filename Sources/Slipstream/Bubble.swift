@@ -37,7 +37,7 @@ struct BubbleView: View {
                 }
                 if state.phase == "idle" {
                     Button { state.includeScreen.toggle() } label: { Image(systemName:state.includeScreen ? "macwindow.badge.plus" : "macwindow").font(.system(size:14)).foregroundStyle(state.includeScreen ? lavender : .secondary) }
-                        .buttonStyle(.plain).help("Include the previously active window in this request").accessibilityLabel("Include front window").accessibilityValue(state.includeScreen ? "On" : "Off")
+                        .buttonStyle(.plain).help("Use the active window for spoken and typed requests").accessibilityLabel("Include front window").accessibilityValue(state.includeScreen ? "On" : "Off")
                 }
                 Button {
                     if state.phase == "thinking" || state.phase == "approval" { state.cancel() }

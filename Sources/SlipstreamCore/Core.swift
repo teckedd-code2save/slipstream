@@ -210,3 +210,10 @@ public enum SpeechRevision {
         return (a + b).joined(separator:" ")
     }
 }
+
+public enum WindowContextPreference {
+    public static func read(_ defaults: UserDefaults) -> Bool {
+        (defaults.object(forKey: "windowContext") as? Bool)
+            ?? (defaults.object(forKey: "voiceWindowContext") as? Bool) ?? true
+    }
+}

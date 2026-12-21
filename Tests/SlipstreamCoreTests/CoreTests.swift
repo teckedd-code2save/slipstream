@@ -85,3 +85,18 @@ extension CoreTests {
         XCTAssertEqual(SpeechRevision.merge("", "  hello there"), "hello there")
     }
 }
+
+extension CoreTests {
+    func testWindowContextDefaultsAndOverrides() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(WindowContextPreference.read(prefs))
+        prefs.set(false, forKey: "voiceWindowContext")
+        XCTAssertFalse(WindowContextPreference.read(prefs))
+        prefs.set(true, forKey: "windowContext")
+        XCTAssertTrue(WindowContextPreference.read(prefs))
+        prefs.set(false, forKey: "windowContext")
+        XCTAssertFalse(WindowContextPreference.read(prefs))
+    }
+}

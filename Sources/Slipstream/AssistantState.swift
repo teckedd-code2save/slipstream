@@ -19,7 +19,16 @@ import SlipstreamCore
     @Published var bubblePresentation = 0
     @Published var prompt = ""
     @Published var response = ""
-    @Published var includeScreen = false
+    @Published var includeScreen: Bool {
+        didSet {
+            guard oldValue != includeScreen else { return }
+            UserDefaults.standard.set(includeScreen, forKey: "windowContext")
+            if !includeScreen {
+                stopWindowFeed()
+                if phase != "idle" { cancel() }
+            } else if activeListening { startWindowFeed(id: listeningID) }
+        }
+    }
     @Published var pending: Proposal?
     @Published var pendingTarget: DesktopTarget?
     @Published var lastPID: pid_t? {
@@ -51,7 +60,7 @@ import SlipstreamCore
     @Published var liveWindow = UserDefaults.standard.bool(forKey: "liveWindow") {
         didSet {
             UserDefaults.standard.set(liveWindow, forKey: "liveWindow")
-            if !liveWindow { stopWindowFeed() }
+            if !liveWindow { stopWindowFeed() } else if activeListening { startWindowFeed(id: listeningID) }
         }
     }
     @Published var streamingWindow = false
@@ -68,12 +77,12 @@ import SlipstreamCore
         liveScreen.stop()
     }
     private func startWindowFeed(id: UUID) {
-        guard liveWindow, voiceWindowContext, useScreen, Access.screen.granted else { return }
+        guard activeListening, liveWindow, includeScreen, useScreen, useMicrophone, Access.microphone.granted, Access.screen.granted else { return }
         windowFeed?.cancel()
         windowFeed = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.listeningID == id, self.activeListening else { return }
-                guard self.liveWindow, self.useScreen, self.voiceWindowContext,
+                guard self.liveWindow, self.useScreen, self.includeScreen,
                       self.useMicrophone, Access.microphone.granted, Access.screen.granted else {
                     self.stopWindowFeed(); return
                 }
@@ -93,7 +102,6 @@ import SlipstreamCore
     @Published var activeListening = false
     @Published var activeTranscript = ""
     @Published var listeningStatus = ""
-    @Published var voiceWindowContext: Bool { didSet { UserDefaults.standard.set(voiceWindowContext, forKey: "voiceWindowContext") } }
     var bubbleVisible = false
     var onShowBubble: (() -> Void)?
     private var activeSpeech: ActiveSpeechSession?
@@ -112,7 +120,7 @@ import SlipstreamCore
         useMicrophone = defaults.object(forKey:"useMicrophone") as? Bool ?? true
         useScreen = defaults.object(forKey:"useScreen") as? Bool ?? true
         useAccessibility = defaults.object(forKey:"useAccessibility") as? Bool ?? true
-        voiceWindowContext = defaults.object(forKey:"voiceWindowContext") as? Bool ?? true
+        includeScreen = WindowContextPreference.read(defaults)
     }
     func applyAppearance() {
         NSApp.appearance = appearance == "System" ? nil : NSAppearance(named: appearance == "Dark" ? .darkAqua : .aqua)
@@ -122,7 +130,7 @@ import SlipstreamCore
     }
     func setPermission(_ access: Access, enabled: Bool) {
         switch access { case .microphone: useMicrophone = enabled; case .screen: useScreen = enabled; case .accessibility: useAccessibility = enabled }
-        if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access != .microphone { includeScreen = false } }
+        if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access == .screen { stopWindowFeed() } }
         else { Task { await access.request(); permissionsRevision += 1 } }
     }
     func setLogin(_ value: Bool) {
@@ -260,7 +268,6 @@ import SlipstreamCore
         // Do not overwrite a separately typed draft.
         guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         onShowBubble?()
-        includeScreen = voiceWindowContext && ((useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted))
         prompt = String(command.prefix(4000))
         submit()
     }
@@ -378,14 +385,17 @@ import SlipstreamCore
     private func proposeNext(token: UUID, native: NativeCommand? = nil) async throws {
         guard let task = execution else { return }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
-        if includeScreen {
-            guard taskPID == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
-            guard (useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted) else {
-                throw RuntimeError.message("Front-window context is enabled, but macOS has not granted screen recording or Accessibility. Open Slipstream Settings → Privacy.")
-            }
-            guard let pid = taskPID else { throw RuntimeError.message("No other app is focused. Switch to the app you want Slipstream to use.") }
+        let hasAccess = includeScreen && ((useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted))
+        if controlAccess && (!includeScreen || !useAccessibility || !Access.accessibility.granted || taskPID == nil) {
+            throw RuntimeError.message(!includeScreen ? "Turn on window context for this action." : taskPID == nil ? "Focus the app you want to control." : "Enable Accessibility for Slipstream to control this window.")
+        }
+        if includeScreen && (!hasAccess || taskPID == nil) {
+            ctx = DesktopContext(text: "Window unavailable. Answer without screen data. Do not claim to see the window.", targets: [], image: nil)
+        }
+        if hasAccess, let pid = taskPID {
+            guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
             let title = useAccessibility && Access.accessibility.granted ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
-            if useScreen && native == nil {
+            if windowFeed != nil && useScreen && native == nil {
                 await liveScreen.start(pid: pid, title: title, vision: profile.vision)
             }
             try Task.checkCancellation()
@@ -395,7 +405,7 @@ import SlipstreamCore
                                               liveObservation: liveScreen.observation(pid: pid, title: title))
         }
         try Task.checkCancellation()
-        guard generation == token, !includeScreen || taskPID == lastPID else {
+        guard generation == token, !hasAccess || taskPID == nil || taskPID == lastPID else {
             throw RuntimeError.message("The active application changed while reading the window.")
         }
         let visibleContext = controlAccess ? ctx.text : ctx.text.components(separatedBy: "\n").filter { !$0.hasPrefix("Target ") }.joined(separator: "\n")
