@@ -70,6 +70,7 @@ struct LineRow<Content: View>: View {
     var body: some View { HStack(spacing:12) { Text(title).font(.system(size:13)).fixedSize(horizontal:true,vertical:false); Spacer(); control }.padding(.vertical,8) }
 }
 struct PermissionRows: View {
+    @State private var granted = Set(Access.allCases.filter { $0.granted })
     @ObservedObject var state: AssistantState
     var body: some View {
         ForEach(Access.allCases) { access in
@@ -77,8 +78,8 @@ struct PermissionRows: View {
                 Image(systemName:access.icon).font(.system(size:17)).frame(width:24)
                 VStack(alignment:.leading,spacing:3) { Text(access.title).font(.system(size:13,weight:.medium)); Text(access.detail).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                Text(access.granted ? (state.permissionEnabled(access) ? "Allowed" : "Disabled") : "Not granted").font(.caption).foregroundStyle(.secondary)
-                if access.granted {
+                Text(granted.contains(access) ? (state.permissionEnabled(access) ? "Allowed" : "Disabled") : "Not granted").font(.caption).foregroundStyle(.secondary)
+                if granted.contains(access) {
                     Toggle(access.title,isOn: Binding(get:{ state.permissionEnabled(access) },set:{ state.setPermission(access,enabled:$0) })).labelsHidden().toggleStyle(.switch).tint(lavender)
                 } else {
                     Button("Grant") { state.setPermission(access, enabled:true) }.controlSize(.small)
@@ -87,20 +88,11 @@ struct PermissionRows: View {
             }.padding(.vertical,6)
             if access != .accessibility { Divider() }
         }
-        if Access.allCases.contains(where: { !$0.granted }) {
-            Text("Already enabled in macOS? Quit and reopen Slipstream from Applications. If the grant is still missing, remove the old Slipstream entry and add the installed app again.").font(.caption).foregroundStyle(.secondary)
-            Button("Recheck permissions") { state.permissionsRevision += 1 }.controlSize(.small)
-        }
-        if !Access.accessibility.granted {
-            Text("In System Settings, open Privacy & Security → Accessibility, then enable Slipstream. System & App Protection Override is not required.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-        }
-        Color.clear.frame(height:0).task {
-            var previous = Access.allCases.map(\.granted)
+        Color.clear.frame(height:0).task(id: state.permissionsRevision) {
             while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
-                let next = Access.allCases.map(\.granted)
-                if previous != next { previous = next; state.permissionsRevision += 1 }
+                let current = Set(Access.allCases.filter { $0.granted })
+                if current != granted { granted = current }
+                do { try await Task.sleep(nanoseconds: 900_000_000) } catch { return }
             }
         }
     }

@@ -47,7 +47,7 @@ public enum GateResult: Equatable, Sendable { case allow, confirm, block(String)
 
 public enum ActionGate {
     public static func workspace(_ steps: [WorkspaceStep], inferred: Bool) -> GateResult {
-        guard (1...8).contains(steps.count) else { return .block("Use one to eight desktop steps.") }
+        guard !steps.isEmpty else { return .block("No desktop steps were supplied.") }
         var review = inferred
         for step in steps {
             let name = step.app.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,7 +88,7 @@ public enum WorkspacePlan {
         guard !phrase.isEmpty, phrase.count <= 4000, !phrase.contains("\n") else { return nil }
         let split = phrase.replacingOccurrences(of: #"(?i)(?:,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and then|then|and)\s+)(?=(?:open|launch|switch to|focus|hide|close|quit|search|google)\s)"#, with: "\n", options: .regularExpression)
         let parts = split.components(separatedBy: "\n")
-        guard (1...8).contains(parts.count) else { return nil }
+        guard !parts.isEmpty else { return nil }
         var result: [WorkspaceStep] = []
         var browser = "default browser"
         for part in parts {
@@ -129,7 +129,7 @@ public struct ControlHandoff: Equatable, Sendable {
         guard input.count <= 4000,
               let boundary = input.range(of: #"(?i)(?:,\s*(?:then\s+)?|\s+(?:and then|then|and)\s+)(?=(click|press|replace text in|select|fill|type)\s)"#, options: .regularExpression),
               let steps = WorkspacePlan.parse(String(input[..<boundary.lowerBound])),
-              steps.count < 8, let last = steps.last, last.kind == .open || last.kind == .focus,
+              let last = steps.last, last.kind == .open || last.kind == .focus,
               steps.allSatisfy({ $0.kind == .open || $0.kind == .focus }) else { return nil }
         return Self(steps: steps, objective: String(input[boundary.upperBound...]))
     }

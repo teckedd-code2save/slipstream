@@ -277,7 +277,7 @@ import SlipstreamCore
         guard direct != nil || native != nil || (ready && !installing) else { onShowSetup?(); return }
         speech.stopSpeaking(at: .immediate)
         let token = UUID(); generation = token; phase = "thinking"; response = ""; prompt = ""
-        execution = ExecutionSession(objective: input, maximumSteps: native == nil ? 8 : 1)
+        execution = ExecutionSession(objective: input, maximumSteps: native == nil ? .max : 1)
         taskPID = lastPID
         nativeOnly = native != nil
         controlAccess = native != nil
@@ -298,7 +298,7 @@ import SlipstreamCore
                 }
                 if native == nil {
                     routingStatus = "Choosing action"
-                    let prediction = installedModels.contains(ModelProfile.router.model) ? (try? await runtime.route(input)) : nil
+                    let prediction = hardware.ram >= 16 && installedModels.contains(ModelProfile.router.model) ? (try? await runtime.route(input)) : nil
                     let route = IntentRoute.resolve(input, prediction: prediction)
                     try Task.checkCancellation()
                     guard generation == token else { return }
@@ -358,7 +358,7 @@ import SlipstreamCore
                     controlAccess = true
                     let exact = NativeCommand.parse(handoff.objective)
                     nativeOnly = exact != nil
-                    execution = ExecutionSession(objective: handoff.objective, maximumSteps: 8 - handoff.steps.count)
+                    execution = ExecutionSession(objective: handoff.objective)
                     response = result.summary
                     routingStatus = "Checking the new window"
                     try await proposeNext(token: token, native: exact)
@@ -422,7 +422,7 @@ import SlipstreamCore
             if speak || activeListening { speech.speak(AVSpeechUtterance(string: proposed.text)) }
             execution = nil
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
-            guard task.canPropose(proposed, label: target.label) else { throw RuntimeError.message("Stopped: repeated action or step limit. Check the application.") }
+            guard task.canPropose(proposed, label: target.label, scene: ctx.text.components(separatedBy: "\nOCR:").first ?? ctx.text) else { throw RuntimeError.message("Stopped because the same action returned to the same screen.") }
             guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
             switch ActionGate.control(proposed, label: target.label, objective: task.objective) {
             case .block(let reason): throw RuntimeError.message(reason)
@@ -495,7 +495,7 @@ import SlipstreamCore
             }
         }
         try Task.checkCancellation(); guard generation == token else { return }
-        execution?.record(p, label: target.label, evidence: evidence)
+        execution?.record(p, label: target.label, evidence: evidence, scene: before.text)
         response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
             evidence == .observedChange ? "Pressed \(target.label). Window changed; task outcome not independently verified." :
             "macOS accepted the press on \(target.label), but no change was observed. Stopped."

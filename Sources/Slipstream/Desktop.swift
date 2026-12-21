@@ -19,23 +19,35 @@ enum Access: String, CaseIterable, Identifiable {
         }
     }
     @MainActor func request() async {
+        guard !granted else { return }
         switch self {
         case .microphone:
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
             else { openSettings() }
-        case .screen: if !CGRequestScreenCaptureAccess() { openSettings() }
+        case .screen:
+            let accepted = await Task.detached { CGRequestScreenCaptureAccess() }.value
+            if !accepted { openSettings() }
         case .accessibility:
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
             _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+            try? await Task.sleep(nanoseconds: 450_000_000)
             if !granted { openSettings() }
         }
     }
-    func openSettings() {
+    @MainActor func openSettings() {
         let pane: String
         switch self { case .microphone: pane = "Privacy_Microphone"; case .screen: pane = "Privacy_ScreenCapture"; case .accessibility: pane = "Privacy_Accessibility" }
-        let destination = "x-apple.systempreferences:com.apple.preference.security" + (pane.isEmpty ? "" : "?\(pane)")
-        if let url = URL(string: destination), NSWorkspace.shared.open(url) { return }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") { NSWorkspace.shared.open(url) }
+        let workspace = NSWorkspace.shared
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: "com.apple.systempreferences")
+        for section in ["com.apple.settings.PrivacySecurity.extension", "com.apple.preference.security"] {
+            guard let url = URL(string: "x-apple.systempreferences:\(section)?\(pane)"),
+                  workspace.open(url) else { continue }
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.activate(options: [])
+            return
+        }
+        if let app = workspace.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+            workspace.open(app)
+        }
     }
 }
 
@@ -71,6 +83,7 @@ struct DesktopContext {
     }
     static func focusedWindow(_ pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
         guard let raw = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         return (raw as! AXUIElement)
     }
@@ -87,18 +100,21 @@ struct DesktopContext {
         else if window == nil { rows.append("No accessible focused window; activate the target app.") }
         if let window {
             rows.append("Window: \(string(window, kAXTitleAttribute).prefix(160))")
+            let deadline = Date().addingTimeInterval(1.2)
             var visited = 0
             func visit(_ node: AXUIElement, depth: Int) {
-                guard depth <= 12, visited < 400, targets.count < 60 else { return }
+                guard Date() < deadline, !Task.isCancelled, depth <= 12, visited < 400, targets.count < 60 else { return }
                 visited += 1
                 let role = string(node, kAXRoleAttribute)
                 let subrole = string(node, kAXSubroleAttribute)
-                let label = targetLabel(node)
                 if subrole == "AXSecureTextField" || role == "AXSecureTextField" { return }
+                let canAct = pressRoles.contains(role) || textRoles.contains(role)
+                let label = canAct || role == "AXStaticText" ? targetLabel(node) : ""
                 if role == "AXStaticText" {
                     let value = label.isEmpty ? string(node, kAXValueAttribute) : label
                     if !value.isEmpty { rows.append("Text: \(value.prefix(180))") }
                 }
+                if canAct {
                 var actions: CFArray?
                 AXUIElementCopyActionNames(node, &actions)
                 let enabled = (attribute(node, kAXEnabledAttribute) as? Bool) ?? true
@@ -113,9 +129,11 @@ struct DesktopContext {
                     let checked = role == "AXCheckBox" ? " value=\(attribute(node, kAXValueAttribute) as? NSNumber ?? 0)" : ""
                     rows.append("Target \(id) [\(kind.rawValue)]: \(label.prefix(160))\(selected)\(checked)")
                 }
+                }
                 for child in (attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []) { visit(child, depth: depth + 1) }
             }
             visit(window, depth: 0)
+            try Task.checkCancellation()
         }
         if allowAX && Access.accessibility.granted && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
         var png: Data?

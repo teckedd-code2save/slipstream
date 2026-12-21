@@ -75,6 +75,6 @@ extension CoreTests {
         XCTAssertLessThanOrEqual(memory.context.count, 2400)
         memory.clear()
         XCTAssertTrue(memory.context.isEmpty)
-        XCTAssertEqual(ExecutionSession(objective: "multi-step", maximumSteps: 100).maximumSteps, 12)
+        XCTAssertEqual(ExecutionSession(objective: "multi-step", maximumSteps: 100).maximumSteps, 100)
     }
 }

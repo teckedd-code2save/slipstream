@@ -27,7 +27,7 @@ struct MacHardware {
     private var server: Process?
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 600; c.timeoutIntervalForResource = 86400
+        c.timeoutIntervalForRequest = 90; c.timeoutIntervalForResource = 86400
         c.httpShouldSetCookies = false
         return URLSession(configuration: c, delegate: NoRedirect(), delegateQueue: nil)
     }()
@@ -190,10 +190,10 @@ struct MacHardware {
         let fields: [String:Any] = ["kind":["type":"string","enum":["open","focus","hide","quit","search"]] as [String:Any],
                                   "app":["type":"string"], "query":["type":"string"]]
         let item: [String:Any] = ["type":"object","properties":fields,"required":["kind","app","query"],"additionalProperties":false]
-        let list: [String:Any] = ["type":"array","items":item,"maxItems":8]
+        let list: [String:Any] = ["type":"array","items":item]
         let schema: [String:Any] = ["type":"object","properties":["steps":list],"required":["steps"],"additionalProperties":false]
         let body: [String:Any] = ["model":model,"stream":false,"format":schema,"keep_alive":"5m",
-            "options":["temperature":0,"num_predict":512,"num_ctx":2048],
+            "options":["temperature":0,"num_predict":2048,"num_ctx":2048],
             "messages":[["role":"system","content":"Translate only explicit commands into ordered steps. Use the exact application name. For search use the named browser or default browser, and the user’s exact search query. For other actions query must be empty. Do not turn questions, instructions about how to do something, or requests to close a tab/window into actions. If any part cannot be represented, return empty steps. Never invent details."],
                         ["role":"user","content":objective]]]
         let data = try await data("api/chat",body)

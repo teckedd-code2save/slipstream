@@ -143,16 +143,21 @@ public struct ExecutionSession: Sendable {
     public let objective: String
     public let maximumSteps: Int
     public private(set) var history: [String] = []
-    private var used: Set<String> = []
-    public init(objective: String, maximumSteps: Int = 8) {
-        self.objective = objective; self.maximumSteps = max(1, min(12, maximumSteps))
+    private var used: [String] = []
+    private var completed = 0
+    private var verified = true
+    public init(objective: String, maximumSteps: Int = .max) {
+        self.objective = objective; self.maximumSteps = max(1, maximumSteps)
     }
-    public var canContinue: Bool { history.count < maximumSteps }
-    public func canPropose(_ proposal: Proposal, label: String) -> Bool {
-        canContinue && !used.contains(signature(proposal, label))
+    public var canContinue: Bool { verified && completed < maximumSteps }
+    public func canPropose(_ proposal: Proposal, label: String, scene: String = "") -> Bool {
+        canContinue && !used.contains(signature(proposal, label) + "|" + String(scene.hashValue))
     }
-    public mutating func record(_ proposal: Proposal, label: String, evidence: ActionEvidence) {
-        used.insert(signature(proposal, label))
+    public mutating func record(_ proposal: Proposal, label: String, evidence: ActionEvidence, scene: String = "") {
+        completed += 1; verified = evidence.permitsContinuation
+        used.append(signature(proposal, label) + "|" + String(scene.hashValue))
+        if used.count > 32 { used.removeFirst() }
+        if history.count >= 12 { history.removeFirst() }
         let outcome = evidence == .verifiedText ? "text readback verified" : evidence == .observedChange ? "window changed; effect not independently verified" : "effect unverified"
         history.append("\(proposal.action.rawValue) on \(label): \(outcome)")
     }

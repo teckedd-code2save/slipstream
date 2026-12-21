@@ -34,7 +34,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(ActionGate.workspace([direct], inferred: false), .allow)
         XCTAssertEqual(ActionGate.workspace([direct], inferred: true), .confirm)
         XCTAssertEqual(ActionGate.workspace([direct,.init(.quit,app:"Safari")], inferred:false), .confirm)
-        let invalid: [[WorkspaceStep]] = [[],Array(repeating: direct, count:9),[.init(.open,app:"/tmp/a.app")],
+        let invalid: [[WorkspaceStep]] = [[],[.init(.open,app:"/tmp/a.app")],
             [.init(.open,app:"file:malicious")],[.init(.quit,app:"Slipstream")],
             [.init(.focus,app:"Rider",query:"extra")],[.init(.search,app:"Chrome",query:"API key abc")],
             [.init(.search,app:"Chrome",query:"")]]
@@ -83,5 +83,19 @@ extension WorkspaceTests {
         XCTAssertEqual(try ControlResolver.match("Click new note.", candidates: [button, field])?.target, 5)
         XCTAssertNil(try ControlResolver.match("Click note", candidates: [button]))
         XCTAssertThrowsError(try ControlResolver.match("Click New Note", candidates: [button, button]))
+    }
+}
+
+extension WorkspaceTests {
+    func testProgressBeyondOldLimit() {
+        var task = ExecutionSession(objective:"Read every page")
+        let action = Proposal(action:.press,target:1,text:"")
+        for page in 1...40 {
+            let scene = String(page)
+            XCTAssertTrue(task.canPropose(action,label:"Next",scene:scene))
+            task.record(action,label:"Next",evidence:.observedChange,scene:scene)
+            XCTAssertFalse(task.canPropose(action,label:"Next",scene:scene))
+        }
+        XCTAssertEqual(ActionGate.workspace(Array(repeating: .init(.open, app:"Notes"), count:10), inferred:false),.allow)
     }
 }
