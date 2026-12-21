@@ -35,7 +35,9 @@ struct MacHardware {
     var whisperReady: Bool { FileManager.default.fileExists(atPath: whisper.path) }
     var runtimeRoot: URL { Bundle.main.resourceURL!.appendingPathComponent("Runtime") }
     func executable(_ name: String) throws -> URL {
-        let locations = [runtimeRoot.appendingPathComponent(name), runtimeRoot.appendingPathComponent("bin/\(name)")]
+        let locations = name == "whisper-cli"
+            ? [runtimeRoot.appendingPathComponent("whisper/whisper-cli")]
+            : [runtimeRoot.appendingPathComponent(name), runtimeRoot.appendingPathComponent("bin/\(name)")]
         guard let url = locations.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             throw RuntimeError.message("Bundled \(name) is missing. Install the GitHub Actions DMG.")
         }
@@ -142,6 +144,10 @@ struct MacHardware {
         let txt = output.appendingPathExtension("txt")
         defer { try? FileManager.default.removeItem(at: txt) }
         let p = Process(); p.executableURL = try executable("whisper-cli")
+        p.currentDirectoryURL = p.executableURL?.deletingLastPathComponent()
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "GGML_BACKEND_PATH")
+        p.environment = environment
         p.arguments = ["-m", whisper.path, "-f", audio.path, "-l", "auto", "-otxt", "-of", output.path, "-nt"]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); defer { if p.isRunning { p.terminate() } }

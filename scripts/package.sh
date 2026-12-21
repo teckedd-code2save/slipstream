@@ -5,7 +5,8 @@ ARCH="$(uname -m)"
 OUT="$PWD/dist"
 APP="$OUT/Slipstream.app"
 RUNTIME="$APP/Contents/Resources/Runtime"
-mkdir -p "$APP/Contents/MacOS" "$RUNTIME" .runtime
+WHISPER_RUNTIME="$RUNTIME/whisper"
+mkdir -p "$APP/Contents/MacOS" "$RUNTIME" "$WHISPER_RUNTIME" .runtime
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Slipstream"
 cp "$BIN" "$APP/Contents/MacOS/"
@@ -26,11 +27,14 @@ lipo "$OLLAMA" -verify_arch "$ARCH"
 WHISPER_VERSION=v1.8.3
 git clone --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp.git .runtime/whisper
 METAL=OFF
-if [[ "$ARCH" == arm64 ]]; then METAL=ON; fi
-cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
+NATIVE=OFF
+if [[ "$ARCH" == arm64 ]]; then METAL=ON; NATIVE=ON; fi
+cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE="$NATIVE" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
 cmake --build .runtime/whisper-build --config Release --target whisper-cli -j 4
-cp .runtime/whisper-build/bin/whisper-cli "$RUNTIME/"
-lipo "$RUNTIME/whisper-cli" -verify_arch "$ARCH"
+# Whisper scans its executable directory and cwd for GGML plugins before parsing --help.
+# Keep it separate from Ollama, which bundles a different GGML version.
+cp .runtime/whisper-build/bin/whisper-cli "$WHISPER_RUNTIME/"
+lipo "$WHISPER_RUNTIME/whisper-cli" -verify_arch "$ARCH"
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp .runtime/whisper/LICENSE "$APP/Contents/Resources/Licenses/whisper.cpp.txt"
 curl --fail --location --retry 3 "https://raw.githubusercontent.com/ollama/ollama/$OLLAMA_VERSION/LICENSE" -o "$APP/Contents/Resources/Licenses/ollama.txt"
@@ -46,7 +50,8 @@ codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 lipo "$APP/Contents/MacOS/Slipstream" -verify_arch "$ARCH"
 "$OLLAMA" --version
-"$RUNTIME/whisper-cli" --help >/dev/null 2>&1 || true
+# Never ship a speech runtime that cannot start. Preserve diagnostics on failure.
+(cd "$WHISPER_RUNTIME" && /usr/bin/env -u GGML_BACKEND_PATH ./whisper-cli --help)
 # Smoke-test the bundled local server without downloading a model in CI.
 PORT=39871
 OLLAMA_HOST="127.0.0.1:$PORT" OLLAMA_NO_CLOUD=1 OLLAMA_MODELS="$PWD/.runtime/smoke-models" "$OLLAMA" serve >.runtime/ollama.log 2>&1 &
@@ -56,13 +61,29 @@ for i in {1..30}; do
   if curl --silent --fail "http://127.0.0.1:$PORT/api/version" >.runtime/version.json; then break; fi
   sleep 1
 done
-test -s .runtime/version.json
+if [[ ! -s .runtime/version.json ]] || ! kill -0 "$PID" 2>/dev/null; then
+  cat .runtime/ollama.log >&2
+  exit 1
+fi
 kill "$PID" 2>/dev/null || true
+wait "$PID" 2>/dev/null || true
 trap - EXIT
 STAGE="$OUT/dmg-stage"; mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Slipstream.app"
 ln -s /Applications "$STAGE/Applications"
 DMG="$OUT/Slipstream-macos-$ARCH.dmg"
-hdiutil create -volname Slipstream -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+# DiskImages can briefly retain the device after staging. Retry only the transient failure.
+for attempt in 1 2 3; do
+  if hdiutil create -volname Slipstream -srcfolder "$STAGE" -format UDZO -ov "$DMG" >.runtime/hdiutil.log 2>&1; then
+    cat .runtime/hdiutil.log
+    break
+  fi
+  cat .runtime/hdiutil.log >&2
+  if [[ "$attempt" == 3 ]] || ! grep -qi "resource busy" .runtime/hdiutil.log; then
+    exit 1
+  fi
+  rm -f "$DMG"
+  sleep "$((attempt * 5))"
+done
 hdiutil verify "$DMG"
 (cd "$OUT" && shasum -a 256 "Slipstream-macos-$ARCH.dmg" > "Slipstream-macos-$ARCH.sha256")
