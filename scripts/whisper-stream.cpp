@@ -1,0 +1,92 @@
+#include "whisper.h"
+#include <algorithm>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+// A single model and an independent capture thread. Coalesce superseded partials,
+// keep finals in order and never dispatch incomplete speech as a command.
+struct Frame { uint32_t epoch; char kind; std::vector<float> pcm; };
+std::mutex lock;
+std::condition_variable ready;
+std::deque<Frame> pending;
+bool done = false;
+
+void capture() {
+    std::vector<float> pcm;
+    uint32_t epoch = 0, header[2];
+    int voiced = 0, silence = 0, sent = 0;
+    while (std::fread(header, sizeof(header), 1, stdin) == 1) {
+        if (epoch != header[0]) {
+            epoch = header[0]; pcm.clear(); voiced = silence = sent = 0;
+            std::lock_guard<std::mutex> guard(lock); pending.clear();
+        }
+        auto n = header[1];
+        if (!n || n > 16000) break;
+        std::vector<float> samples(n);
+        if (std::fread(samples.data(), sizeof(float), n, stdin) != n) break;
+        float power = 0;
+        for (float x : samples) power += x*x;
+        pcm.insert(pcm.end(), samples.begin(), samples.end());
+        if (power / n > 0.00004f) { voiced += n; silence = 0; }
+        else silence += n;
+        if (voiced < 2400 && silence >= 12800) {
+            voiced = sent = 0;
+            if (pcm.size() > 4800) pcm.erase(pcm.begin(), pcm.end()-4800);
+        }
+        if (pcm.size() > 24*16000) { pcm.clear(); voiced = silence = sent = 0; continue; }
+        if (voiced < 2400) continue;
+        bool final = silence >= 14400;
+        bool extend = !final && pcm.size() >= 16*16000;
+        if (!final && !extend && int(pcm.size()) - sent < 11200) continue;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if (!pending.empty() && pending.back().kind == 'P') pending.pop_back();
+            if (pending.size() >= 6) std::exit(8); // Fail closed on extreme decode lag.
+            pending.push_back({epoch, final ? 'F' : extend ? 'C' : 'P', pcm});
+        }
+        ready.notify_one();
+        sent = int(pcm.size());
+        if (final) { pcm.clear(); voiced = silence = sent = 0; }
+        else if (extend) { pcm.erase(pcm.begin(), pcm.end()-24000); sent = 24000; voiced = 2400; }
+    }
+    { std::lock_guard<std::mutex> guard(lock); done = true; }
+    ready.notify_one();
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && std::string(argv[1]) == "--help") { puts("slipstream-whisper model"); return 0; }
+    if (argc != 2) return 2;
+    auto *ctx = whisper_init_from_file_with_params(argv[1], whisper_context_default_params());
+    if (!ctx) return 3;
+    auto p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    p.n_threads = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
+    p.print_realtime = p.print_progress = p.print_timestamps = p.print_special = false;
+    p.no_context = p.no_timestamps = p.suppress_nst = true;
+    p.temperature_inc = 0;
+    p.language = "auto";
+    std::thread reader(capture);
+    while (true) {
+        std::unique_lock<std::mutex> guard(lock);
+        ready.wait(guard, [] {return done || !pending.empty();});
+        if (pending.empty()) break;
+        auto frame = std::move(pending.front()); pending.pop_front();
+        guard.unlock();
+        auto &v = frame.pcm;
+        if (v.size() < 16000) v.resize(16000,0);
+        if (whisper_full(ctx,p,v.data(),int(v.size())) != 0) std::exit(6);
+        std::string text;
+        for (int i=0; i<whisper_full_n_segments(ctx); ++i) text += whisper_full_get_segment_text(ctx,i);
+        for (char &c : text) if (c == '\n' || c == '\r') c = ' ';
+        std::printf("%u %c %s\n",frame.epoch,frame.kind,text.c_str());
+        std::fflush(stdout);
+    }
+    reader.join(); whisper_free(ctx);
+}

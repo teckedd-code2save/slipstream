@@ -78,3 +78,10 @@ extension CoreTests {
         XCTAssertEqual(ExecutionSession(objective: "multi-step", maximumSteps: 100).maximumSteps, 100)
     }
 }
+
+extension CoreTests {
+    func testOverlappingWhisperRevisions() {
+        XCTAssertEqual(SpeechRevision.merge("open Chrome and", "Chrome and search"), "open Chrome and search")
+        XCTAssertEqual(SpeechRevision.merge("", "  hello there"), "hello there")
+    }
+}

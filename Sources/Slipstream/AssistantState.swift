@@ -166,7 +166,7 @@ import SlipstreamCore
                 try Task.checkCancellation()
                 try await runtime.installWhisper { [weak self] s, p in self?.installStatus = s; self?.progress = p }
                 installStatus = "Testing local inference"; progress = nil
-                _ = try runtime.executable("whisper-cli")
+                _ = try runtime.executable("slipstream-whisper")
                 try await runtime.health(selected)
                 try Task.checkCancellation()
                 UserDefaults.standard.set(selected.id, forKey: "profile")

@@ -199,3 +199,14 @@ public struct ConversationMemory {
     public var context: String { String(turns.joined(separator: "\n\n").suffix(2400)) }
     public mutating func clear() { turns.removeAll() }
 }
+
+public enum SpeechRevision {
+    public static func merge(_ prefix: String, _ revision: String) -> String {
+        let a = prefix.split(whereSeparator: \.isWhitespace), b = revision.split(whereSeparator: \.isWhitespace)
+        func key(_ s: Substring) -> String { s.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        for n in stride(from: min(12,a.count,b.count), through: 1, by: -1) where a.suffix(n).map(key) == b.prefix(n).map(key) {
+            return (a + Array(b.dropFirst(n))).joined(separator:" ")
+        }
+        return (a + b).joined(separator:" ")
+    }
+}

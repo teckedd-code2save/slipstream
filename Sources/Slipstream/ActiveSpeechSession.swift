@@ -3,28 +3,25 @@ import AVFoundation
 import SlipstreamCore
 
 /// Explicit, local-only, cancellable voice session. Native Speech supplies
-/// partial hypotheses. Whisper decodes short overlapping-in-time capture chunks.
+/// partial hypotheses. Whisper revises overlapping windows on a resident worker.
 @MainActor final class ActiveSpeechSession {
     private let live = LiveSpeech()
-    private var recorder: AVAudioRecorder?
-    private var recordingURL: URL?
-    private var decoder: Task<Void, Never>?
-    private var accumulated = ""
-
+    private let engine = AVAudioEngine()
+    private var process: Process?
+    private var tapped = false
     func stop() {
         live.stop()
-        recorder?.stop(); recorder = nil
-        if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
-        recordingURL = nil
-        decoder?.cancel()
-        accumulated = ""
+        engine.stop()
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        if let process, process.isRunning { process.terminate() }
+        process = nil
     }
 
     func run(runtime: LocalRuntime, allowed: @escaping () -> Bool,
              paused: @escaping () -> Bool, status: @escaping (String) -> Void,
              partial: @escaping (String) -> Void, utterance: @escaping (String) -> Void) async throws {
         defer { stop() }
-        var useWhisper = false
+        var useWhisper = runtime.whisperReady && !UserDefaults.standard.bool(forKey:"preferAppleSpeech")
         while !Task.isCancelled && allowed() {
             if paused() {
                 status("Paused while Slipstream responds")
@@ -71,64 +68,92 @@ import SlipstreamCore
     private func whisperLoop(runtime: LocalRuntime, allowed: @escaping () -> Bool,
                              paused: @escaping () -> Bool, status: @escaping (String) -> Void,
                              partial: @escaping (String) -> Void, utterance: @escaping (String) -> Void) async throws {
-        while allowed() && !Task.isCancelled {
-            if paused() {
-                decoder?.cancel()
-                if let decoder { await decoder.value }
-                accumulated = ""
-                status("Paused while Slipstream responds")
-                try await Task.sleep(nanoseconds: 200_000_000)
-                continue
-            }
-            status("Listening · Whisper")
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("slipstream-live-\(UUID().uuidString).wav")
-            let r = try AVAudioRecorder(url: file, settings: [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000,
-                AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false
-            ])
-            recorder = r; recordingURL = file
-            r.isMeteringEnabled = true
-            guard r.record() else { throw RuntimeError.message("Microphone recording could not start.") }
-            let start = Date()
-            var lastVoice = start
-            var heard = false
-            var endpoint = false
-            while allowed() && !paused() && r.isRecording {
-                try Task.checkCancellation()
-                r.updateMeters()
-                if r.averagePower(forChannel: 0) > -42 { heard = true; lastVoice = Date() }
-                let elapsed = Date().timeIntervalSince(start)
-                endpoint = (heard || !accumulated.isEmpty) && Date().timeIntervalSince(lastVoice) >= 1.2
-                if endpoint || (heard && elapsed >= 3.5 && decoder == nil) || elapsed >= 20 { break }
-                try await Task.sleep(nanoseconds: 100_000_000)
-            }
-            r.stop(); recorder = nil
-            if let decoder { await decoder.value }
-            recordingURL = nil
-            guard !Task.isCancelled, allowed(), !paused() else {
-                try? FileManager.default.removeItem(at: file); accumulated = ""; continue
-            }
-            if !heard {
-                try? FileManager.default.removeItem(at: file)
-                if !accumulated.isEmpty { let text = accumulated; accumulated = ""; utterance(text) }
-                continue
-            }
-            let ended = endpoint
-            decoder = Task { [weak self] in
-                defer { try? FileManager.default.removeItem(at: file); self?.decoder = nil }
-                guard let self else { return }
-                do {
-                    let text = try await runtime.transcribe(file)
-                    try Task.checkCancellation()
-                    guard allowed(), !paused() else { return }
-                    self.accumulated = [self.accumulated, text].filter { !$0.isEmpty }.joined(separator: " ")
-                    self.accumulated = String(self.accumulated.suffix(4000))
-                    partial(self.accumulated)
-                    if ended { let final = self.accumulated; self.accumulated = ""; utterance(final) }
-                } catch {
-                    if !Task.isCancelled { self.accumulated = ""; status("Whisper could not transcribe that segment") }
+        let worker = Process(), input = Pipe(), output = Pipe()
+        worker.executableURL = try runtime.executable("slipstream-whisper")
+        worker.currentDirectoryURL = worker.executableURL?.deletingLastPathComponent()
+        worker.environment = ProcessInfo.processInfo.environment.filter { $0.key != "GGML_BACKEND_PATH" }
+        worker.arguments = [runtime.whisper.path]
+        worker.standardInput = input; worker.standardOutput = output; worker.standardError = FileHandle.nullDevice
+        let node = engine.inputNode
+        let source = node.outputFormat(forBus: 0)
+        guard source.sampleRate > 0, source.channelCount > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
+              let converter = AVAudioConverter(from: source, to: format) else {
+            throw RuntimeError.message("No compatible microphone is available.")
+        }
+        let sink = AudioSink(converter: converter, writer: input.fileHandleForWriting)
+        try worker.run(); process = worker
+        node.installTap(onBus: 0, bufferSize: 2048, format: source) { buffer, _ in sink.accept(buffer) }
+        tapped = true
+        try engine.start()
+        var epoch: UInt32 = 1
+        var stable = ""
+        let reader = Task { @MainActor in
+            for try await line in output.fileHandleForReading.bytes.lines {
+                guard !Task.isCancelled, allowed(), !paused() else { continue }
+                let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+                guard parts.count == 3, UInt32(parts[0]) == epoch else { continue }
+                let text = SpeechRevision.merge(stable, String(parts[2]))
+                if parts[1] == "C" { stable = text }
+                partial(text)
+                if parts[1] == "F" {
+                    stable = ""
+                    if !text.isEmpty && !parts[2].trimmingCharacters(in: .whitespaces).isEmpty { utterance(text) }
                 }
             }
+        }
+        defer { reader.cancel(); sink.setEpoch(nil) }
+        var muted = false
+        while allowed() && !Task.isCancelled {
+            guard worker.isRunning, engine.isRunning, !sink.failed else {
+                throw RuntimeError.message("Whisper stopped. Restart listening or choose Apple Speech in Voice.")
+            }
+            if paused() != muted {
+                muted.toggle(); epoch &+= 1; stable = ""
+                sink.setEpoch(muted ? nil : epoch)
+            }
+            status(muted ? "Paused during spoken reply" : "Listening · Whisper Live")
+            try await Task.sleep(nanoseconds: 80_000_000)
+        }
+    }
+}
+
+// The audio callback never waits for the worker to read from the pipe.
+private final class AudioSink: @unchecked Sendable {
+    private let converter: AVAudioConverter
+    private let writer: FileHandle
+    private let queue = DispatchQueue(label:"slipstream.audio.writer")
+    private let lock = NSLock()
+    private var epoch: UInt32? = 1
+    private var backlog = 0
+    private var error = false
+    var failed: Bool { lock.withLock { error } }
+    init(converter: AVAudioConverter, writer: FileHandle) {
+        self.converter = converter; self.writer = writer
+    }
+    func setEpoch(_ value: UInt32?) { lock.withLock { epoch = value } }
+    func accept(_ buffer: AVAudioPCMBuffer) {
+        guard let id = lock.withLock({ epoch }) else { return }
+        let frames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate)) + 64
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: frames) else { return }
+        var supplied = false
+        let result = converter.convert(to: pcm, error: nil) { _, state in
+            if supplied { state.pointee = .noDataNow; return nil }
+            supplied = true; state.pointee = .haveData; return buffer
+        }
+        if result == .error { lock.withLock { error = true }; return }
+        guard pcm.frameLength > 0, let data = pcm.floatChannelData else { return }
+        var packet = [id, pcm.frameLength].withUnsafeBytes { Data($0) }
+        packet.append(Data(bytes:data[0], count:Int(pcm.frameLength)*4))
+        let block = packet
+        guard lock.withLock({ () -> Bool in
+            if backlog >= 100 { error = true; return false }
+            backlog += 1; return true
+        }) else { return }
+        queue.async { [self] in
+            defer { lock.withLock { backlog -= 1 } }
+            guard lock.withLock({ epoch == id }) else { return }
+            do { try writer.write(contentsOf: block) } catch { lock.withLock { error = true } }
         }
     }
 }

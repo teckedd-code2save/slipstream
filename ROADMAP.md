@@ -6,7 +6,7 @@ The project is in developer preview. Priorities are deliberately ordered by user
 
 - Native SwiftUI/AppKit bubble, setup and settings; local model setup and reuse.
 - Intel and Apple Silicon build/test/DMG release pipeline.
-- Hands-free local listening with automatic turn submission, partial captions and chunked Whisper fallback, scoped live screen/OCR, exact native commands and confirmable accessibility actions.
+- Hands-free local listening with automatic turn submission, partial captions and streaming Whisper, scoped live screen/OCR, exact native commands and confirmable accessibility actions.
 
 ## Stabilize the foundation
 
@@ -19,7 +19,7 @@ The project is in developer preview. Priorities are deliberately ordered by user
 ## Local intelligence
 
 - [ ] Event-driven perception and semantic screen-change aggregation.
-- [ ] Fully streaming Whisper inference (short-chunk local fallback is available).
+- [ ] Benchmark partial transcript latency and speech endpoint detection in noise.
 - [ ] Benchmark decision routing latency, model swaps and executor accuracy across the hardware profiles.
 - [ ] Hardware-aware model scheduling and reproducible perception/action benchmarks.
 

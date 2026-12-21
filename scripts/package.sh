@@ -23,35 +23,43 @@ if [[ "$OLLAMA" != "$RUNTIME/ollama" && "$OLLAMA" != "$RUNTIME/bin/ollama" ]]; t
   echo "Unexpected Ollama archive layout: $OLLAMA"; exit 1
 fi
 lipo "$OLLAMA" -verify_arch "$ARCH"
-# Build a native standalone whisper CLI, with embedded Metal shaders on arm64.
+# Build a native resident Whisper worker, with embedded Metal shaders on arm64.
 WHISPER_VERSION=v1.8.3
 git clone --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp.git .runtime/whisper
+cp scripts/whisper-stream.cpp .runtime/whisper/
+cat >>.runtime/whisper/CMakeLists.txt <<'CMAKE'
+
+add_executable(slipstream-whisper whisper-stream.cpp)
+target_link_libraries(slipstream-whisper PRIVATE whisper)
+target_compile_features(slipstream-whisper PRIVATE cxx_std_17)
+CMAKE
 METAL=OFF
 NATIVE=OFF
 if [[ "$ARCH" == arm64 ]]; then METAL=ON; NATIVE=ON; fi
-cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE="$NATIVE" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
-cmake --build .runtime/whisper-build --config Release --target whisper-cli -j 4
+cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE="$NATIVE" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
+cmake --build .runtime/whisper-build --config Release --target slipstream-whisper -j 4
 # Whisper scans its executable directory and cwd for GGML plugins before parsing --help.
 # Keep it separate from Ollama, which bundles a different GGML version.
-cp .runtime/whisper-build/bin/whisper-cli "$WHISPER_RUNTIME/"
-lipo "$WHISPER_RUNTIME/whisper-cli" -verify_arch "$ARCH"
+cp .runtime/whisper-build/bin/slipstream-whisper "$WHISPER_RUNTIME/"
+lipo "$WHISPER_RUNTIME/slipstream-whisper" -verify_arch "$ARCH"
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp .runtime/whisper/LICENSE "$APP/Contents/Resources/Licenses/whisper.cpp.txt"
 curl --fail --location --retry 3 "https://raw.githubusercontent.com/ollama/ollama/$OLLAMA_VERSION/LICENSE" -o "$APP/Contents/Resources/Licenses/ollama.txt"
 cp LICENSE "$APP/Contents/Resources/Licenses/Slipstream.txt"
 swift scripts/icon.swift "$OUT"
 iconutil -c icns "$OUT/Slipstream.iconset" -o "$APP/Contents/Resources/Slipstream.icns"
-# Ad-hoc signing for development builds; no Gatekeeper or notarization promise.
+# Use a persistent signing identity when provisioned. Preview runners use ad hoc signing.
+SIGN_IDENTITY="${SLIPSTREAM_SIGN_IDENTITY:--}"
 # Preserve upstream framework layouts and sign nested Mach-O files before the outer app.
 while IFS= read -r -d '' f; do
-  if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign - "$f"; fi
+  if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign "$SIGN_IDENTITY" "$f"; fi
 done < <(find "$RUNTIME" -type f -print0)
-codesign --force --sign - "$APP"
+codesign --force --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 lipo "$APP/Contents/MacOS/Slipstream" -verify_arch "$ARCH"
 "$OLLAMA" --version
 # Never ship a speech runtime that cannot start. Preserve diagnostics on failure.
-(cd "$WHISPER_RUNTIME" && /usr/bin/env -u GGML_BACKEND_PATH ./whisper-cli --help)
+(cd "$WHISPER_RUNTIME" && /usr/bin/env -u GGML_BACKEND_PATH ./slipstream-whisper --help)
 # Smoke-test the bundled local server without downloading a model in CI.
 PORT=39871
 OLLAMA_HOST="127.0.0.1:$PORT" OLLAMA_NO_CLOUD=1 OLLAMA_MODELS="$PWD/.runtime/smoke-models" "$OLLAMA" serve >.runtime/ollama.log 2>&1 &

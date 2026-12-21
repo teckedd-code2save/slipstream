@@ -26,10 +26,10 @@ A native, open-source, local-first AI assistant that understands your voice and 
 Slipstream brings a small, summonable glass assistant to macOS. No permanent dashboard, no account, no API key, and no cloud inference. The application combines native system capabilities with locally downloaded models.
 
 - **Local-first:** hardware-aware model setup, resumable downloads and model reuse across app updates.
-- **Voice:** explicitly enabled hands-free listening, live captions, automatic turn submission, spoken answers, and a local Whisper chunk fallback.
+- **Voice:** explicitly enabled hands-free listening, live captions, automatic turn submission, spoken answers, and streaming local Whisper with Apple Speech available in Voice.
 - **Live screen context:** opt-in window capture, incremental OCR and optional multimodal reasoning.
 - **Native commands:** open, switch, hide, quit, search and chain named apps. Exact commands bypass inference.
-- **Controlled execution:** confirm inferred plans, quits and most accessibility actions. Explicit navigation can run directly when a unique control matches.
+- **Controlled execution:** confirm inferred plans and most accessibility actions. Explicit navigation can run directly when a unique control matches.
 - **Native macOS:** SwiftUI and AppKit, with builds for Apple Silicon and Intel.
 
 Slipstream is an **early developer preview**, not a production-validated autonomous computer agent. The design is intentionally small: a floating bubble, guided setup, and settings.
@@ -58,7 +58,7 @@ flowchart TD
 
 **“Open Chrome, search for Swift concurrency, then open Rider.”**
 
-Slipstream recognizes the command directly, checks the steps and locates both apps. It sends the search to Chrome and opens Rider. If you also ask it to quit an app, it asks for confirmation before starting the plan.
+Slipstream recognizes the command directly, checks the steps and locates both apps. It sends the search to Chrome and opens Rider. Direct quit commands use normal macOS termination and preserve save prompts.
 
 [How the models and safety checks work](docs/ARCHITECTURE.md) · [Test on a Mac](docs/DEVICE_TESTS.md) · [Roadmap](ROADMAP.md)
 
@@ -83,7 +83,7 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 | `open Chrome, search for Swift concurrency, then open Rider` | Send a Google query to Chrome and launch Rider |
 | `open Notes, then click New Note` | Wait for Notes, check its controls and ask before clicking. Requires window context and Accessibility. |
 | `switch to VS Code` | Activate a running editor |
-| `quit Xcode` | Request a normal quit after confirmation |
+| `quit Xcode` | Request a normal quit directly |
 | `hide Slack` | Hide a running app |
 | `press "Search"` | Exact accessibility target, with confirmation |
 | `replace text in "Search" with "hello"` | Exact accessibility target, with confirmation |

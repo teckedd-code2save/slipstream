@@ -35,8 +35,8 @@ struct MacHardware {
     var whisperReady: Bool { FileManager.default.fileExists(atPath: whisper.path) }
     var runtimeRoot: URL { Bundle.main.resourceURL!.appendingPathComponent("Runtime") }
     func executable(_ name: String) throws -> URL {
-        let locations = name == "whisper-cli"
-            ? [runtimeRoot.appendingPathComponent("whisper/whisper-cli")]
+        let locations = name == "slipstream-whisper"
+            ? [runtimeRoot.appendingPathComponent("whisper/slipstream-whisper")]
             : [runtimeRoot.appendingPathComponent(name), runtimeRoot.appendingPathComponent("bin/\(name)")]
         guard let url = locations.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             throw RuntimeError.message("Bundled \(name) is missing. Install the GitHub Actions DMG.")
@@ -137,26 +137,6 @@ struct MacHardware {
         var sha = SHA256()
         while let bytes = try file.read(upToCount: 1024 * 1024), !bytes.isEmpty { sha.update(data: bytes) }
         return sha.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-    func transcribe(_ audio: URL) async throws -> String {
-        guard whisperReady else { throw RuntimeError.message("Install Whisper in Settings first.") }
-        let output = audio.deletingPathExtension()
-        let txt = output.appendingPathExtension("txt")
-        defer { try? FileManager.default.removeItem(at: txt) }
-        let p = Process(); p.executableURL = try executable("whisper-cli")
-        p.currentDirectoryURL = p.executableURL?.deletingLastPathComponent()
-        var environment = ProcessInfo.processInfo.environment
-        environment.removeValue(forKey: "GGML_BACKEND_PATH")
-        p.environment = environment
-        p.arguments = ["-m", whisper.path, "-f", audio.path, "-l", "auto", "-otxt", "-of", output.path, "-nt"]
-        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        try p.run(); defer { if p.isRunning { p.terminate() } }
-        while p.isRunning { try Task.checkCancellation(); try await Task.sleep(nanoseconds: 150_000_000) }
-        try Task.checkCancellation()
-        guard p.terminationStatus == 0 else { throw RuntimeError.message("Local transcription failed.") }
-        let result = try String(contentsOf: txt, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !result.isEmpty else { throw RuntimeError.message("No speech recognized. Try again.") }
-        return result
     }
     // The small model sees only the current request. Its output cannot authorize execution.
     func route(_ input: String) async throws -> IntentRoute {

@@ -49,19 +49,19 @@ flowchart TD
 
 | Request | Behavior |
 | --- | --- |
-| Explicitly open, switch, hide or search | Runs directly after validation. Web searches send the query to Google through the chosen browser. |
-| Quit an app or run a model-generated app plan | Shows the entire plan for approval. A normal quit preserves the app’s save prompts. |
+| Explicitly open, switch, hide, quit or search | Runs directly after validation. Web searches send the query to Google through the chosen browser. |
+| Run a model-generated app plan | Shows the entire plan for approval. A normal quit preserves the app’s save prompts. |
 | Press a unique navigation control such as Back | May run directly when you explicitly name it. |
 | Edit text or press another control | Asks for confirmation. Some sensitive labels are blocked and secure text fields are excluded. |
 | Missing permission, changed target, repeated control action or unverifiable effect | Stops and explains the problem. A changed window alone cannot establish task success. |
 
-Plans and control loops are limited to eight steps. Cancelling prevents future steps and leaves dispatched actions in place. There is no shell tool.
+Tasks have no fixed step cutoff. The executor compares recent action and screen combinations to detect loops and stops on unverified effects. Cancelling prevents future steps and leaves dispatched actions in place. There is no shell tool.
 
 ## Local models and live input
 
 - **Decisions** use Qwen2.5 0.5B through Ollama with a two-second request timeout. Local rules take over on failure. Existing users can install the small model under **Settings → Models**.
-- **Planning** uses the selected Essential, Everyday or Advanced profile. On Macs with less than 16 GB of RAM, the runtime loads one model at a time, so switching can add latency.
-- **Voice** uses Apple’s on-device partial results or short local Whisper chunks. While the model works, say “stop” to interrupt. Speech recognition pauses during spoken feedback. Start hidden-bubble commands with “Hey Slipstream”.
+- **Planning** uses the selected Essential, Everyday or Advanced profile. Below 16 GB, local rules route requests to avoid swapping models.
+- **Voice** uses a persistent whisper.cpp process. The microphone sends 16 kHz mono PCM over a private pipe. Rolling recognition updates partial text, keeps overlap for long utterances and emits a final after about 900 ms of silence. Only finals enter routing. Apple Speech is selectable. While the model works, say “stop” to interrupt. Speech recognition pauses during spoken feedback. Start hidden-bubble commands with “Hey Slipstream”.
 - **Window streaming** defaults off. Enable **Settings → Voice → Stream window while listening** to follow the active external app, even with the bubble hidden. Stop listening to end the session. Only recent observations matching the process and title are reused. Window content cannot authorize commands.
 
 ## Code map

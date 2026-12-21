@@ -3,6 +3,7 @@ import SlipstreamCore
 
 struct SettingsView: View {
     @ObservedObject var state: AssistantState
+    @AppStorage("preferAppleSpeech") private var preferApple = false
     @State private var tab = "General"
     @State private var removal: ModelProfile?
     private let tabs = [("General","gearshape"),("Models","cpu"),("Voice","waveform"),("Privacy","checkmark.shield"),("About","info.circle")]
@@ -107,7 +108,7 @@ struct SettingsView: View {
                         .disabled(!state.voiceWindowContext || !state.useScreen)
                 }
                 Text("Tracks the active app even when the bubble is hidden. Only the latest frame stays in memory. Stop listening to end the stream.").font(.caption).foregroundStyle(.secondary)
-                Divider(); LineRow(title:"Speech model") { Text("Apple Speech · Whisper Base fallback").foregroundStyle(.secondary) }
+                Divider(); LineRow(title:"Speech model") { Picker("Speech model",selection:$preferApple) { Text("Whisper Live").tag(false); Text("Apple Speech").tag(true) }.labelsHidden().frame(width:180).foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
             Text("Start a listening session with the microphone or menu bar. Speech is transcribed and submitted automatically after a pause. When Slipstream is hidden, address it by name. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
