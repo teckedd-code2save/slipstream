@@ -113,3 +113,24 @@ extension CoreTests {
         XCTAssertFalse(VoiceActivation.isWakeWord("Hey"))
     }
 }
+
+extension CoreTests {
+    func testLaunchListeningDefaultsAndOptOut() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(LaunchListening.enabled(in: prefs))
+        prefs.set(false, forKey: "listenOnLaunch")
+        XCTAssertFalse(LaunchListening.enabled(in: prefs))
+    }
+    func testBackgroundStartRequiresSetupAndPermissionAndIsIdempotent() {
+        for mask in 0..<32 {
+            let start = LaunchListening.shouldStart(enabled: mask & 1 != 0, ready: mask & 2 != 0,
+                microphoneEnabled: mask & 4 != 0, authorized: mask & 8 != 0, alreadyListening: mask & 16 != 0)
+            XCTAssertEqual(start, mask == 15)
+        }
+        XCTAssertTrue(VoiceActivation.isWakeWord("Hey Slippy"))
+        XCTAssertEqual(VoiceActivation.command(from: "Hey Slippy, open Chrome."), "open Chrome")
+        XCTAssertNil(VoiceActivation.command(from: "Open Chrome"))
+    }
+}

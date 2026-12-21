@@ -29,3 +29,5 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Check a unique Back button, duplicate Back controls, sensitive fields, model-generated plans, app switching during a pending edit and cancellation from the menu.
 - With window context attached, say “Open Notes, then click New Note”. Switch away before Notes gains focus. Confirm that the second step cannot land in another app. Repeat without changing focus and verify the confirmation.
 - Ask “How do I click Send?” while a real Send button is visible. Confirm the request produces only an answer.
+
+- Launch with setup finished and microphone access granted. Verify the microphone indicator appears without a bubble. Speak an unaddressed command, then “Hey Slippy, open Chrome”. Only the addressed command should run. Repeat with the startup toggle off and with microphone permission denied. Verify manual stop persists until restart and that sleep ends capture.

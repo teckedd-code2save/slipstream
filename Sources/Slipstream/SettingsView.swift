@@ -101,6 +101,9 @@ struct SettingsView: View {
         VStack(alignment:.leading,spacing:15) {
             SectionTitle(title:"Voice",subtitle:"Speak naturally, with on-device transcription.")
             GlassGroup {
+                LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
+                Text("With microphone access, Slipstream listens locally in the menu bar. Say “Hey Slippy” to open the bubble.").font(.caption).foregroundStyle(.secondary)
+                Divider()
                 LineRow(title:"Spoken responses") { Toggle("Spoken responses",isOn:$state.speak).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
@@ -111,7 +114,7 @@ struct SettingsView: View {
                 Divider(); LineRow(title:"Speech model") { Picker("Speech model",selection:$preferApple) { Text("Whisper Live").tag(false); Text("Apple Speech").tag(true) }.labelsHidden().frame(width:180).foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
-            Text("Start a listening session with the microphone or menu bar. Speech is transcribed and submitted automatically after a pause. When Slipstream is hidden, address it by name. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
+            Text("Use the menu bar to stop or restart listening. Speech is transcribed and submitted automatically after a pause. When Slipstream is hidden, address it by name. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
         }
     }
     var privacy: some View {

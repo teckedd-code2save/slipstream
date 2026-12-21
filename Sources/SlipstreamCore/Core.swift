@@ -221,3 +221,14 @@ public enum WindowContextPreference {
             ?? (defaults.object(forKey: "voiceWindowContext") as? Bool) ?? true
     }
 }
+
+public enum LaunchListening {
+    public static func enabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: "listenOnLaunch") as? Bool ?? true
+    }
+
+    public static func shouldStart(enabled: Bool, ready: Bool, microphoneEnabled: Bool,
+                                   authorized: Bool, alreadyListening: Bool) -> Bool {
+        enabled && ready && microphoneEnabled && authorized && !alreadyListening
+    }
+}

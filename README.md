@@ -26,7 +26,7 @@ A native, open-source, local-first AI assistant that understands your voice and 
 Slipstream brings a small, summonable glass assistant to macOS. No permanent dashboard, no account, no API key, and no cloud inference. The application combines native system capabilities with locally downloaded models.
 
 - **Local-first:** hardware-aware model setup, resumable downloads and model reuse across app updates.
-- **Voice:** explicitly enabled hands-free listening, live captions, automatic turn submission, spoken answers, and streaming local Whisper with Apple Speech available in Voice.
+- **Voice:** hands-free listening on launch with microphone access, live captions, automatic turn submission, spoken answers, and streaming local Whisper with Apple Speech available in Voice.
 - **Live screen context:** opt-in window capture, incremental OCR and optional multimodal reasoning.
 - **Native commands:** open, switch, hide, quit, search and chain named apps. Exact commands bypass inference.
 - **Controlled execution:** confirm inferred plans and most accessibility actions. Explicit navigation can run directly when a unique control matches.
@@ -93,7 +93,7 @@ Web searches send your query to Google through the specified browser or your def
 
 ### Voice and window controls
 
-- Start listening with the microphone button or menu bar. Speak naturally while the bubble is visible. When hidden, say “Hey Slipstream” or “Slippy” during an active listening session. Wait for the acknowledgement or include the command in the same breath.
+- After setup, launch Slipstream and say **“Hey Slippy”** or **“Hey Slippy, open Chrome.”** With microphone access, listening starts in the menu bar and the bubble stays hidden until summoned. The mic icon shows an active session. Speech is transcribed locally, and hidden-bubble requests require the wake phrase. Turn off **Settings → Voice → Listen on launch** to start manually. Stopping from the menu bar lasts until you restart listening or relaunch the app.
 - Say “confirm” or “cancel” when prompted. Say “stop” during inference to interrupt the task, or “stop listening” to end the session. Use the menu bar while Slipstream is speaking.
 - Window context defaults on for voice and text when permission is available. The window icon and **Settings → Voice** share one saved preference. Turning it off stops any window stream. Continuous streaming remains opt-in.
 - Drag the S logo to move the bubble. Escape, the close button and outside clicks dismiss it. Dismissing the bubble leaves an active listening session running.

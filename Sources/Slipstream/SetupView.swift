@@ -81,6 +81,8 @@ struct SetupView: View {
                     case 3:
                         SectionTitle(title:"Permissions",subtitle:"Allow only the capabilities you want to use.")
                         GlassGroup { PermissionRows(state:state) }
+                        Toggle("Listen on launch for “Hey Slippy” with microphone access", isOn: $state.listenOnLaunch)
+                            .toggleStyle(.switch).tint(lavender)
                         Text("You can change these later in Settings. macOS controls system permission grants.").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                     default:

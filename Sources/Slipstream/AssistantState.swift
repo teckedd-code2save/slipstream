@@ -99,6 +99,9 @@ import SlipstreamCore
             }
         }
     }
+    @Published var listenOnLaunch = LaunchListening.enabled(in: .standard) {
+        didSet { UserDefaults.standard.set(listenOnLaunch, forKey: "listenOnLaunch") }
+    }
     @Published var activeListening = false
     @Published var activeTranscript = ""
     @Published var listeningStatus = ""
@@ -193,8 +196,18 @@ import SlipstreamCore
         guard !installing, work == nil else { return }
         Task { do { try await runtime.remove(value.model); await refresh() } catch { notice = error.localizedDescription } }
     }
+    func startLaunchListening() {
+        guard LaunchListening.shouldStart(enabled: listenOnLaunch, ready: ready,
+            microphoneEnabled: useMicrophone, authorized: Access.microphone.granted,
+            alreadyListening: activeListening) else { return }
+        startListening(requestPermission: false)
+    }
     func toggleActiveListening() {
         if activeListening { stopActiveListening(); return }
+        startListening(requestPermission: true)
+    }
+    private func startListening(requestPermission: Bool) {
+        guard !activeListening else { return }
         guard phase == "idle", useMicrophone, !installing, work == nil, pending == nil else {
             notice = "Enable the microphone and finish the current task first."; return
         }
@@ -209,7 +222,7 @@ import SlipstreamCore
                     self.activeTranscript = ""; self.listeningStatus = ""
                 }
             }
-            if !Access.microphone.granted { await Access.microphone.request() }
+            if requestPermission && !Access.microphone.granted { await Access.microphone.request() }
             guard !Task.isCancelled, self.listeningID == id, self.useMicrophone, Access.microphone.granted else {
                 if self.listeningID == id { self.notice = "Microphone access is unavailable. Grant it in System Settings."; self.response = self.notice }
                 return
@@ -227,7 +240,7 @@ import SlipstreamCore
                     if self.listeningStatus != value { self.listeningStatus = value }
                 }, partial: { [weak self] text in
                     guard let self, self.listeningID == id else { return }
-                    self.activeTranscript = text
+                    if self.bubbleVisible { self.activeTranscript = text }
                 }, utterance: { [weak self] text in
                     guard let self, self.listeningID == id, self.activeListening else { return }
                     self.handleUtterance(text)
@@ -250,12 +263,13 @@ import SlipstreamCore
     private func handleUtterance(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        activeTranscript = clean
-        // A visible, explicitly started conversation accepts natural speech.
+        // Discard unaddressed background speech before updating captions.
+        if bubbleVisible { activeTranscript = clean }
         // In the background, require the assistant's name to avoid ambient requests.
         if VoiceActivation.isWakeWord(clean) {
             if phase == "idle" {
                 onShowBubble?()
+                activeTranscript = clean
                 response = "I’m listening."
                 NSSound(named: NSSound.Name("Pop"))?.play()
             }
@@ -275,6 +289,7 @@ import SlipstreamCore
         // Do not overwrite a separately typed draft.
         guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         onShowBubble?()
+        activeTranscript = clean
         prompt = String(command.prefix(4000))
         submit()
     }

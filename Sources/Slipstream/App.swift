@@ -12,12 +12,13 @@ final class BubblePanel: NSPanel {
         if event.keyCode == 53 { onDismiss?() } else { super.keyDown(with: event) }
     }
 }
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let state = AssistantState()
     var statusItem: NSStatusItem?
     var panel: BubblePanel?
     var setup: NSWindow?
     var settings: NSWindow?
+    private var resumeAfterSettings = false
     var cancellables = Set<AnyCancellable>()
     var observer: NSObjectProtocol?
     var sleepObservers: [NSObjectProtocol] = []
@@ -31,7 +32,12 @@ final class BubblePanel: NSPanel {
         state.onShowBubble = { [weak self] in self?.showBubble() }
         state.onShowSettings = { [weak self] in self?.showSettings() }
         state.onShowSetup = { [weak self] in self?.showSetup() }
-        state.onReady = { [weak self] in self?.setup?.orderOut(nil); self?.showBubble() }
+        state.onReady = { [weak self] in
+            guard let self else { return }
+            self.setup?.orderOut(nil)
+            self.state.startLaunchListening()
+            if !self.state.activeListening { self.showBubble() }
+        }
         statusItem = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         statusItem?.button?.image = markImage()
         let menu = NSMenu()
@@ -55,7 +61,7 @@ final class BubblePanel: NSPanel {
         }.store(in:&cancellables)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             let token = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.state.stopActiveListening(); self?.state.cancel() }
+                Task { @MainActor in self?.resumeAfterSettings = false; self?.state.stopActiveListening(); self?.state.cancel() }
             }
             sleepObservers.append(token)
         }
@@ -72,7 +78,13 @@ final class BubblePanel: NSPanel {
             Task { @MainActor in self?.registerShortcut(value) }
         }.store(in:&cancellables)
         // Mouse-only monitoring is scoped to a visible bubble. No global key logging.
-        Task { await state.refresh(); if !state.ready { showSetup() } }
+        Task {
+            await state.refresh()
+            if !state.ready { showSetup() }
+            else if settings?.isVisible != true && setup?.isVisible != true {
+                state.startLaunchListening()
+            }
+        }
 
     }
     func markImage() -> NSImage {
@@ -111,6 +123,7 @@ final class BubblePanel: NSPanel {
         guard panel?.isVisible == true else { return }
         stopOutsideMonitoring()
         state.bubbleVisible = false
+        state.activeTranscript = ""
         if !state.activeListening || state.phase == "approval" {
             state.cancel(); state.response = ""; state.prompt = ""
         }
@@ -177,26 +190,34 @@ final class BubblePanel: NSPanel {
         return w
     }
     @objc func showSetup() {
+        resumeAfterSettings = false
         state.stopActiveListening(); dismissBubble()
         settings?.orderOut(nil)
         if setup == nil { setup = makeWindow(title:"Set up Slipstream",size:NSSize(width:850,height:640),content:SetupView(state:state)) }
         NSApp.activate(ignoringOtherApps:true); setup?.makeKeyAndOrderFront(nil); setup?.orderFrontRegardless()
     }
     @objc func showSettings() {
+        if settings?.isVisible != true { resumeAfterSettings = state.activeListening }
         state.stopActiveListening(); dismissBubble()
         setup?.orderOut(nil)
         if settings == nil { settings = makeWindow(title:"Slipstream Settings",size:NSSize(width:850,height:650),content:SettingsView(state:state)) }
+        settings?.delegate = self
         NSApp.activate(ignoringOtherApps:true); settings?.makeKeyAndOrderFront(nil); settings?.orderFrontRegardless()
+    }
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settings else { return }
+        defer { resumeAfterSettings = false }
+        if resumeAfterSettings { state.startLaunchListening() }
     }
     @objc func toggleListening() {
         if state.activeListening { state.stopActiveListening() }
         else { showBubble(); state.toggleActiveListening() }
     }
     @objc func clearConversation() { state.clearConversation() }
-    @objc func stopTask() { state.stopActiveListening(); state.cancel(); state.response = "Stopped." }
+    @objc func stopTask() { resumeAfterSettings = false; state.stopActiveListening(); state.cancel(); state.response = "Stopped." }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
-        stopOutsideMonitoring(); state.close(); if let hotkey { UnregisterEventHotKey(hotkey) }; if let handler { RemoveEventHandler(handler) }
+        resumeAfterSettings = false; stopOutsideMonitoring(); state.close(); if let hotkey { UnregisterEventHotKey(hotkey) }; if let handler { RemoveEventHandler(handler) }
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         for token in sleepObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
     }
