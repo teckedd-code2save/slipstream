@@ -45,12 +45,12 @@ final class BubblePanel: NSPanel {
             if action == #selector(toggleListening) { listeningItem = item }
         }
         statusItem?.menu = menu
-        state.$activeListening.removeDuplicates().sink { [weak self] enabled in
+        state.$activeListening.combineLatest(state.$streamingWindow).sink { [weak self] enabled, streaming in
             Task { @MainActor in
                 guard let self else { return }
                 self.listeningItem?.title = enabled ? "Stop active listening" : "Start active listening"
-                self.statusItem?.button?.image = enabled ? NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Slipstream listening session active") : self.markImage()
-                self.statusItem?.button?.toolTip = enabled ? "Slipstream — microphone session active" : "Slipstream"
+                self.statusItem?.button?.image = enabled ? NSImage(systemSymbolName: streaming ? "macwindow" : "mic.fill", accessibilityDescription: streaming ? "Slipstream listening and observing the window" : "Slipstream listening session active") : self.markImage()
+                self.statusItem?.button?.toolTip = streaming ? "Slipstream — microphone and window stream active" : enabled ? "Slipstream — microphone session active" : "Slipstream"
             }
         }.store(in:&cancellables)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -65,7 +65,7 @@ final class BubblePanel: NSPanel {
             Task { @MainActor in
                 guard let self else { return }
                 self.state.lastPID = app.processIdentifier
-                if self.panel?.isVisible == true { self.dismissBubble() }
+                if self.panel?.isVisible == true && !self.state.runningWorkspace { self.dismissBubble() }
             }
         }
         state.$shortcut.removeDuplicates().sink { [weak self] value in

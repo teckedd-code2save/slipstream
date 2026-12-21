@@ -64,7 +64,7 @@ struct SettingsView: View {
     }
     var models: some View {
         VStack(alignment:.leading,spacing:15) {
-            SectionTitle(title:"Models",subtitle:"Install and switch local intelligence.")
+            SectionTitle(title:"Models",subtitle:"Choose the executor model for planning and screen interaction.")
             GlassGroup {
                 ForEach(ModelProfile.all) { p in
                     HStack {
@@ -77,6 +77,14 @@ struct SettingsView: View {
                 }
             }
             GlassGroup {
+                LineRow(title:"Fast decisions · Qwen 0.5B") {
+                    if state.installedModels.contains(ModelProfile.router.model) {
+                        Button("Remove") { removal = .router }.disabled(state.installing || state.work != nil)
+                    } else {
+                        Button("Install with profile (~400 MB)") { state.install() }.disabled(state.installing || state.work != nil)
+                    }
+                }
+                Divider()
                 LineRow(title:"Whisper Base") { Text(state.whisperReady ? "Installed" : "Not installed").foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Voice output") { Text("macOS system voices").foregroundStyle(.secondary) }
             }
@@ -94,6 +102,11 @@ struct SettingsView: View {
             GlassGroup {
                 LineRow(title:"Spoken responses") { Toggle("Spoken responses",isOn:$state.speak).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Front-window context during voice") { Toggle("Front-window context during voice",isOn:$state.voiceWindowContext).labelsHidden().toggleStyle(.switch) }
+                Divider(); LineRow(title:"Stream window while listening") {
+                    Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)
+                        .disabled(!state.voiceWindowContext || !state.useScreen)
+                }
+                Text("Tracks the active app even when the bubble is hidden. Only the latest frame stays in memory. Stop listening to end the stream.").font(.caption).foregroundStyle(.secondary)
                 Divider(); LineRow(title:"Speech model") { Text("Apple Speech · Whisper Base fallback").foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
@@ -106,11 +119,11 @@ struct SettingsView: View {
             GlassGroup {
                 PermissionRows(state:state)
                 Divider()
-                LineRow(title:"Confirm computer actions") { Label("Always",systemImage:"lock").foregroundStyle(.secondary) }
+                LineRow(title:"Confirmation") { Label("Quits, inferred plans and sensitive controls",systemImage:"lock").foregroundStyle(.secondary) }
                 Divider()
-                LineRow(title:"Screen context") { Text("Opt in per request").foregroundStyle(.secondary) }
+                LineRow(title:"Screen context") { Text(state.liveWindow && state.voiceWindowContext && state.useScreen ? "Live during voice sessions" : "Per request").foregroundStyle(.secondary) }
             }
-            Text("Conversation context is held in memory only and can be cleared from the menu bar. No persistent chat history or telemetry. Model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
+            Text("Conversation context is held in memory only and can be cleared from the menu bar. No persistent chat history or telemetry. Web searches send the query to Google in your browser. Model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
         }
     }
     var about: some View {

@@ -18,3 +18,12 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Open Settings or Setup while the bubble is visible: the bubble disappears, settings controls and tabs respond, and closing/minimizing does not resurrect it.
 - Open and dismiss expanded responses; check no large invisible panel intercepts clicks beneath the glass.
 - Verify clicking within the bubble (typing, microphone, confirm) does not trigger outside-dismissal, and dismissing an active task cancels pending actions/perception.
+
+## Voice, routing and workspace actions
+
+- Install the fast decision model in Models. Test with and without it and check no network requests are made for inference.
+- Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.
+- Say “Open Chrome, search for Swift concurrency, then open Rider”. Confirm the search is dispatched once and the editor opens. Try a missing app and check no steps run before app resolution finishes.
+- Test switching, hiding and quitting an IDE with unsaved work. Cancel the plan, then confirm it. Verify the normal save dialog, no forced exit and no continuation while quit is unverified.
+- During model inference say “stop”. Verify delayed model responses never execute and a fresh request still works.
+- Check a unique Back button, duplicate Back controls, sensitive fields, model-generated plans, app switching during a pending edit and cancellation from the menu.

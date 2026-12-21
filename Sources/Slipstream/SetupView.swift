@@ -126,7 +126,8 @@ struct SetupView: View {
                 }.padding(.vertical,8).disabled(state.installing)
             }
             Divider().padding(.vertical,6)
-            modelRow("cube","Reasoning",state.profile.model,String(format:"%.1f GB",state.profile.diskGB))
+            modelRow("cube","Executor",state.profile.model,String(format:"%.1f GB",state.profile.diskGB))
+            modelRow("bolt","Fast decisions",ModelProfile.router.model,"~400 MB")
             Divider()
             modelRow("waveform","Speech recognition","Whisper Base","148 MB")
             Divider()

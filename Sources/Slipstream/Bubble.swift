@@ -33,7 +33,7 @@ struct BubbleView: View {
                 if state.phase == "idle" {
                     TextField("Ask Slipstream…",text:$state.prompt).textFieldStyle(.plain).font(.system(size:18)).focused($focused).onSubmit { state.submit() }
                 } else {
-                    Text(state.phase == "listening" ? (state.liveTranscript.isEmpty ? "Listening…" : state.liveTranscript) : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : "Thinking…").font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+                    Text(state.phase == "listening" ? (state.liveTranscript.isEmpty ? "Listening…" : state.liveTranscript) : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : (state.routingStatus.isEmpty ? "Thinking…" : state.routingStatus)).font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
                 }
                 if state.phase == "idle" {
                     Button { state.includeScreen.toggle() } label: { Image(systemName:state.includeScreen ? "macwindow.badge.plus" : "macwindow").font(.system(size:14)).foregroundStyle(state.includeScreen ? lavender : .secondary) }
@@ -56,6 +56,7 @@ struct BubbleView: View {
                 Divider().padding(.horizontal,20)
                 VStack(alignment:.leading,spacing:6) {
                     HStack(spacing:8) {
+                        if state.streamingWindow { Image(systemName:"macwindow").help("Window stream active") }
                         Circle().fill(Color.red).frame(width:7,height:7)
                         Text(state.listeningStatus.isEmpty ? "Active listening" : state.listeningStatus).font(.caption).foregroundStyle(.secondary)
                         Spacer()
@@ -68,7 +69,21 @@ struct BubbleView: View {
                     }
                 }.padding(.horizontal,18).padding(.vertical,8)
             }
-            if let proposal = state.pending, let target = state.pendingTarget {
+            if !state.pendingSteps.isEmpty {
+                Divider().padding(.horizontal,20)
+                VStack(alignment:.leading,spacing:8) {
+                    ScrollView {
+                        Text(state.pendingSteps.map(\.summary).joined(separator:"\n"))
+                            .font(.system(size:14)).frame(maxWidth:.infinity,alignment:.leading)
+                    }.frame(maxHeight:86)
+                    HStack {
+                        if state.activeListening { Text("Say confirm or cancel").font(.caption) }
+                        Spacer()
+                        Button("Cancel") { state.cancel() }
+                        Button("Confirm") { state.confirm() }.buttonStyle(.borderedProminent).tint(lavender)
+                    }
+                }.padding(14)
+            } else if let proposal = state.pending, let target = state.pendingTarget {
                 Divider().padding(.horizontal,20)
                 VStack(alignment:.leading,spacing:10) {
                     Text(proposal.action == .press ? "Press “\(target.label)”?" : "Replace text in “\(target.label)”?").font(.headline)

@@ -66,7 +66,7 @@ struct MacHardware {
         var env = ProcessInfo.processInfo.environment
         env["OLLAMA_HOST"] = "127.0.0.1:\(port)"
         env["OLLAMA_MODELS"] = Self.base.appendingPathComponent("models").path
-        env["OLLAMA_NO_CLOUD"] = "1"; env["OLLAMA_MAX_LOADED_MODELS"] = "1"; env["OLLAMA_NUM_PARALLEL"] = "1"
+        env["OLLAMA_NO_CLOUD"] = "1"; env["OLLAMA_MAX_LOADED_MODELS"] = MacHardware().ram >= 16 ? "2" : "1"; env["OLLAMA_NUM_PARALLEL"] = "1"
         p.environment = env
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); server = p
@@ -157,6 +157,47 @@ struct MacHardware {
         let result = try String(contentsOf: txt, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { throw RuntimeError.message("No speech recognized. Try again.") }
         return result
+    }
+    // The small model sees only the current request. Its output cannot authorize execution.
+    func route(_ input: String) async throws -> IntentRoute {
+        struct Output: Decodable { let route: IntentRoute }
+        let schema: [String: Any] = ["type":"object", "properties":["route":["type":"string","enum":["workspace","controls","conversation"]] as [String:Any]], "required":["route"], "additionalProperties":false]
+        let body: [String: Any] = ["model":ModelProfile.router.model, "stream":false, "format":schema,
+            "keep_alive":MacHardware().ram >= 16 ? "5m" : "0s",
+            "options":["temperature":0,"num_predict":24,"num_ctx":1024],
+            "messages":[["role":"system","content":"Classify the current request. workspace = open, switch, hide, quit apps or web search. controls = interact with the current user interface. conversation = all other requests including how-to questions. Return route only."],
+                        ["role":"user","content":String(input.prefix(800))]]]
+        var req = try request("api/chat", body: body)
+        req.timeoutInterval = 2
+        let (bytes, response) = try await session.data(for: req)
+        try check(response)
+        return try decodeReply(Output.self, from: bytes).route
+    }
+
+    private struct Reply: Decodable {
+        struct Message: Decodable { let content: String }
+        let message: Message
+    }
+    private func decodeReply<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let content = try JSONDecoder().decode(Reply.self, from: data).message.content
+        return try JSONDecoder().decode(type, from: Data(content.utf8))
+    }
+
+    // The executor profile can translate natural requests into a reviewable plan.
+    // No screen, prior transcript, or OCR is included in this channel.
+    func plan(_ objective: String, model: String) async throws -> [WorkspaceStep] {
+        struct Plan: Decodable { let steps: [WorkspaceStep] }
+        let fields: [String:Any] = ["kind":["type":"string","enum":["open","focus","hide","quit","search"]] as [String:Any],
+                                  "app":["type":"string"], "query":["type":"string"]]
+        let item: [String:Any] = ["type":"object","properties":fields,"required":["kind","app","query"],"additionalProperties":false]
+        let list: [String:Any] = ["type":"array","items":item,"maxItems":8]
+        let schema: [String:Any] = ["type":"object","properties":["steps":list],"required":["steps"],"additionalProperties":false]
+        let body: [String:Any] = ["model":model,"stream":false,"format":schema,"keep_alive":"5m",
+            "options":["temperature":0,"num_predict":512,"num_ctx":2048],
+            "messages":[["role":"system","content":"Translate only explicit commands into ordered steps. Use the exact application name. For search use the named browser or default browser, and the user’s exact search query. For other actions query must be empty. Do not turn questions, instructions about how to do something, or requests to close a tab/window into actions. If any part cannot be represented, return empty steps. Never invent details."],
+                        ["role":"user","content":objective]]]
+        let data = try await data("api/chat",body)
+        return try decodeReply(Plan.self, from: data).steps
     }
     func propose(model: String, decision: DecisionRequest) async throws -> Proposal {
         try await start()

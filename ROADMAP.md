@@ -20,7 +20,7 @@ The project is in developer preview. Priorities are deliberately ordered by user
 
 - [ ] Event-driven perception and semantic screen-change aggregation.
 - [ ] Fully streaming Whisper inference (short-chunk local fallback is available).
-- [ ] Dedicated decision model adapter, evaluation corpus and candidate-ranking experiments.
+- [ ] Benchmark decision routing latency, model swaps and executor accuracy across the hardware profiles.
 - [ ] Hardware-aware model scheduling and reproducible perception/action benchmarks.
 
 ## Community

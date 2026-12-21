@@ -24,8 +24,8 @@ import SlipstreamCore
     @Published var pendingTarget: DesktopTarget?
     @Published var lastPID: pid_t? {
         didSet {
-            if oldValue != lastPID, let taskPID, taskPID != lastPID {
-                liveScreen.stop()
+            if oldValue != lastPID {
+                streamingWindow = false; liveScreen.stop()
             }
         }
     }
@@ -48,7 +48,47 @@ import SlipstreamCore
     private var taskPID: pid_t?
     private var perception: Task<Void, Never>?
     private let liveScreen = LiveScreen()
+    @Published var liveWindow = UserDefaults.standard.bool(forKey: "liveWindow") {
+        didSet {
+            UserDefaults.standard.set(liveWindow, forKey: "liveWindow")
+            if !liveWindow { stopWindowFeed() }
+        }
+    }
+    @Published var streamingWindow = false
+    @Published var pendingSteps: [WorkspaceStep] = []
+    @Published var runningWorkspace = false
+    @Published var routingStatus = ""
+    private var windowFeed: Task<Void, Never>?
+    private var inferredSteps = false
     private var nativeOnly = false
+
+    private func stopWindowFeed() {
+        windowFeed?.cancel(); windowFeed = nil; streamingWindow = false
+        liveScreen.stop()
+    }
+    private func startWindowFeed(id: UUID) {
+        guard liveWindow, voiceWindowContext, useScreen, Access.screen.granted else { return }
+        windowFeed?.cancel()
+        windowFeed = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.listeningID == id, self.activeListening else { return }
+                guard self.liveWindow, self.useScreen, self.voiceWindowContext,
+                      self.useMicrophone, Access.microphone.granted, Access.screen.granted else {
+                    self.stopWindowFeed(); return
+                }
+                if let pid = self.lastPID, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
+                    let title = self.useAccessibility && Access.accessibility.granted ?
+                        Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+                    await self.liveScreen.start(pid: pid, title: title, vision: self.profile.vision)
+                    guard !Task.isCancelled, self.listeningID == id else { return }
+                    self.streamingWindow = self.liveScreen.isStreaming
+                } else {
+                    self.liveScreen.stop(); self.streamingWindow = false
+                }
+                do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
+            }
+        }
+    }
     private var recorder: AVAudioRecorder?
     private let liveSpeech = LiveSpeech()
     private var liveRecording = false
@@ -118,6 +158,16 @@ import SlipstreamCore
                     try await runtime.pull(selected) { [weak self] s, p in self?.installStatus = "\(selected.model): \(s)"; self?.progress = p }
                 }
                 try Task.checkCancellation()
+                var routerWarning = ""
+                if !existing.contains(ModelProfile.router.model) {
+                    do {
+                        try await runtime.pull(.router) { [weak self] s, p in self?.installStatus = "Fast decisions · " + s; self?.progress = p }
+                    } catch {
+                        try Task.checkCancellation()
+                        routerWarning = " · Decision download unavailable, using rules"
+                    }
+                }
+                try Task.checkCancellation()
                 try await runtime.installWhisper { [weak self] s, p in self?.installStatus = s; self?.progress = p }
                 installStatus = "Testing local inference"; progress = nil
                 _ = try runtime.executable("whisper-cli")
@@ -125,7 +175,7 @@ import SlipstreamCore
                 try Task.checkCancellation()
                 UserDefaults.standard.set(selected.id, forKey: "profile")
                 UserDefaults.standard.set(selected.id, forKey: "verifiedProfile")
-                await refresh(); installStatus = "Local intelligence ready"; progress = 1
+                await refresh(); installStatus = "Local intelligence ready" + routerWarning; progress = 1
             } catch is CancellationError { installStatus = "Paused — resume whenever you're ready"; progress = nil }
             catch { installError = error.localizedDescription; installStatus = "Installation needs attention" }
         }
@@ -141,7 +191,7 @@ import SlipstreamCore
     }
     func toggleActiveListening() {
         if activeListening { stopActiveListening(); return }
-        guard useMicrophone, !installing, work == nil, pending == nil else {
+        guard phase == "idle", useMicrophone, !installing, work == nil, pending == nil else {
             notice = "Enable the microphone and finish the current task first."; return
         }
         let id = UUID(); listeningID = id
@@ -151,7 +201,7 @@ import SlipstreamCore
             guard let self else { return }
             defer {
                 if self.listeningID == id {
-                    self.activeListening = false; self.activeSpeech = nil; self.listeningTask = nil
+                    self.stopWindowFeed(); self.activeListening = false; self.activeSpeech = nil; self.listeningTask = nil
                     self.activeTranscript = ""; self.listeningStatus = ""
                 }
             }
@@ -161,12 +211,13 @@ import SlipstreamCore
                 return
             }
             do {
+                self.startWindowFeed(id: id)
                 try await session.run(runtime: self.runtime, allowed: { [weak self] in
                     guard let self else { return false }
                     return self.listeningID == id && self.activeListening && self.useMicrophone && Access.microphone.granted
                 }, paused: { [weak self] in
                     guard let self else { return true }
-                    return self.installing || self.work != nil || (self.phase != "idle" && self.phase != "approval") || self.speech.isSpeaking
+                    return self.installing || self.speech.isSpeaking
                 }, status: { [weak self] value in
                     guard let self, self.listeningID == id else { return }
                     if self.listeningStatus != value { self.listeningStatus = value }
@@ -186,7 +237,8 @@ import SlipstreamCore
         }
     }
     func stopActiveListening() {
-        listeningID = UUID()
+        if activeListening { cancel() }
+        listeningID = UUID(); stopWindowFeed()
         listeningTask?.cancel(); listeningTask = nil
         activeSpeech?.stop(); activeSpeech = nil
         activeListening = false; activeTranscript = ""; listeningStatus = ""
@@ -201,7 +253,8 @@ import SlipstreamCore
         let addressed = VoiceActivation.command(from: clean)
         guard let command = addressed ?? (bubbleVisible ? clean : nil) else { return }
         let lower = command.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
-        if lower == "stop listening" { stopActiveListening(); return }
+        if lower == "stop listening" { cancel(); stopActiveListening(); return }
+        if ["stop", "cancel", "stop task", "cancel action"].contains(lower) { cancel(); response = "Stopped."; return }
         if phase == "approval" {
             if lower == "confirm" || lower == "confirm action" { confirm() }
             else if lower == "cancel" || lower == "cancel action" { cancel() }
@@ -270,7 +323,7 @@ import SlipstreamCore
         audio = nil
         let token = UUID(); generation = token; phase = "transcribing"
         work = Task {
-            defer { try? FileManager.default.removeItem(at: file); if generation == token { work = nil; if phase != "approval" { phase = "idle"; liveScreen.stop() } } }
+            defer { try? FileManager.default.removeItem(at: file); if generation == token { work = nil; routingStatus = ""; if phase != "approval" { phase = "idle"; if windowFeed == nil { liveScreen.stop() } } } }
             do { let text = try await runtime.transcribe(file); try Task.checkCancellation(); guard generation == token else { return }
                 prompt = text; response = "Review the transcript, then press Return."
             } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription } }
@@ -278,9 +331,10 @@ import SlipstreamCore
     }
     func submit() {
         let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, work == nil, pending == nil, phase != "listening" else { return }
+        guard !input.isEmpty, work == nil, pending == nil, pendingSteps.isEmpty, phase == "idle" else { return }
+        let direct = WorkspacePlan.parse(input)
         let native = NativeCommand.parse(input)
-        guard native != nil || (ready && !installing) else { onShowSetup?(); return }
+        guard direct != nil || native != nil || (ready && !installing) else { onShowSetup?(); return }
         speech.stopSpeaking(at: .immediate)
         let token = UUID(); generation = token; phase = "thinking"; response = ""; prompt = ""
         execution = ExecutionSession(objective: input, maximumSteps: native == nil ? 8 : 1)
@@ -289,33 +343,65 @@ import SlipstreamCore
         work = Task {
             defer { finishWork(token) }
             do {
-                if case .openApplication(let bundle)? = native {
-                    if bundle == "com.apple.finder" {
-                        guard NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser) else {
-                            throw RuntimeError.message("Finder could not open your home folder.")
-                        }
-                        response = "Opened Finder."; memory.record(question: input, answer: response); if activeListening || speak { speech.speak(AVSpeechUtterance(string: response)) }; execution = nil; return
-                    }
-                    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
-                        throw RuntimeError.message("That application is not installed.")
-                    }
-                    let application = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                    try Task.checkCancellation(); guard generation == token else { return }
-                    response = application.isTerminated ? "The application exited." : "Opened \(application.localizedName ?? "application")."
-                    memory.record(question: input, answer: response)
-                    if activeListening || speak { speech.speak(AVSpeechUtterance(string: response)) }
-                    execution = nil
-                } else {
-                    if native != nil && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
-                        throw RuntimeError.message("Enable front-window context and Accessibility to use this command.")
-                    }
-                    try await proposeNext(token: token, native: native)
+                try Task.checkCancellation()
+                if let direct {
+                    try await runWorkspace(direct, inferred: false, approved: false, token: token)
+                    return
                 }
+                if native == nil {
+                    routingStatus = "Choosing action"
+                    let route = installedModels.contains(ModelProfile.router.model)
+                        ? (try? await runtime.route(input)) ?? IntentRoute.fallback(input)
+                        : IntentRoute.fallback(input)
+                    try Task.checkCancellation()
+                    guard generation == token else { return }
+                    if route == .workspace {
+                        routingStatus = "Planning desktop steps"
+                        let steps = (try? await runtime.plan(input, model: profile.model)) ?? []
+                        try Task.checkCancellation()
+                        guard generation == token else { return }
+                        if !steps.isEmpty {
+                            try await runWorkspace(steps, inferred: true, approved: false, token: token)
+                            return
+                        }
+                    }
+                    routingStatus = route == .controls ? "Checking controls" : "Thinking"
+                }
+                if native != nil && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
+                    throw RuntimeError.message("Enable front-window context and Accessibility to use this command.")
+                }
+                try await proposeNext(token: token, native: native)
             } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
         }
     }
+    private func runWorkspace(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool, token: UUID) async throws {
+        try Task.checkCancellation()
+        guard generation == token, let task = execution else { return }
+        switch ActionGate.workspace(steps, inferred: inferred) {
+        case .block(let reason): throw RuntimeError.message(reason)
+        case .confirm where !approved:
+            inferredSteps = inferred; pendingSteps = steps; phase = "approval"
+            onShowBubble?()
+            if activeListening {
+                let details = steps.map(\.summary).joined(separator: ". ")
+                speech.speak(AVSpeechUtterance(string: details + ". Say confirm or cancel."))
+            }
+            return
+        default: break
+        }
+        runningWorkspace = true
+        defer { if generation == token { runningWorkspace = false } }
+        let result = try await WorkspaceExecutor.run(steps, inferred: inferred, approved: approved) { [weak self] title in
+            self?.routingStatus = title
+        }
+        try Task.checkCancellation()
+        guard generation == token else { return }
+        response = result; memory.record(question: task.objective, answer: result)
+        if activeListening || speak { speech.speak(AVSpeechUtterance(string: result)) }
+        execution = nil
+    }
     private func finishWork(_ token: UUID) {
-        if generation == token { work = nil; if phase != "approval" { phase = "idle"; liveScreen.stop() } }
+        if generation == token { work = nil; routingStatus = ""; if phase != "approval" { phase = "idle"; if windowFeed == nil { liveScreen.stop() } } }
     }
     private func proposeNext(token: UUID, native: NativeCommand? = nil) async throws {
         guard let task = execution else { return }
@@ -358,7 +444,17 @@ import SlipstreamCore
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
             guard task.canPropose(proposed, label: target.label) else { throw RuntimeError.message("Stopped: repeated action or step limit. Check the application.") }
             guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
-            pending = proposed; pendingTarget = target; phase = "approval"
+            switch ActionGate.control(proposed, label: target.label, objective: task.objective) {
+            case .block(let reason): throw RuntimeError.message(reason)
+            case .allow:
+                guard ctx.targets.filter({ $0.kind == target.kind && $0.label == target.label }).count == 1 else {
+                    throw RuntimeError.message("More than one matching navigation control is visible.")
+                }
+                try await executeControl(proposed, target: target, token: token)
+                return
+            case .confirm: break
+            }
+            pending = proposed; pendingTarget = target; phase = "approval"; onShowBubble?()
             watchTarget(target, token: token)
             if activeListening { speech.speak(AVSpeechUtterance(string: "Ready to \(proposed.action == .press ? "press" : "edit") \(target.label). Say confirm or cancel.")) }
         }
@@ -378,44 +474,58 @@ import SlipstreamCore
         }
     }
     func confirm() {
-        guard phase == "approval", work == nil, let p = pending, let target = pendingTarget, useAccessibility else { return }
+        guard phase == "approval", work == nil else { return }
+        if !pendingSteps.isEmpty {
+            let steps = pendingSteps, inferred = inferredSteps, token = generation
+            pendingSteps = []; phase = "thinking"
+            work = Task {
+                defer { finishWork(token) }
+                do { try await runWorkspace(steps, inferred: inferred, approved: true, token: token) }
+                catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+            }
+            return
+        }
+        guard let p = pending, let target = pendingTarget, useAccessibility else { return }
         perception?.cancel(); perception = nil
         pending = nil; pendingTarget = nil; phase = "thinking"
         let token = generation
         work = Task {
             defer { finishWork(token) }
-            do {
-                let before = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
-                try Task.checkCancellation()
-                guard generation == token, useAccessibility, lastPID == target.pid,
-                      before.targets.contains(where: { $0.kind == target.kind && $0.label == target.label && CFEqual($0.element, target.element) && CFEqual($0.window, target.window) }) else {
-                    throw RuntimeError.message("The active window or control changed. Ask again.")
-                }
-                var evidence = try Desktop.execute(target, proposal: p)
-                if evidence == .unverified {
-                    // Poll only the explicitly selected application during this action.
-                    for _ in 0..<6 {
-                        try await Task.sleep(nanoseconds: 250_000_000)
-                        guard generation == token, useAccessibility, lastPID == target.pid else { throw CancellationError() }
-                        let after = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
-                        if after.text != before.text { evidence = .observedChange; break }
-                    }
-                }
-                try Task.checkCancellation(); guard generation == token else { return }
-                execution?.record(p, label: target.label, evidence: evidence)
-                response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
-                    evidence == .observedChange ? "Pressed \(target.label). Window changed; task outcome not independently verified." :
-                    "macOS accepted the press on \(target.label), but no change was observed. Stopped."
-                if !nativeOnly && evidence.permitsContinuation && execution?.canContinue == true {
-                    try await proposeNext(token: token)
-                } else {
-                    execution = nil
-                }
-            } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+            do { try await executeControl(p, target: target, token: token) }
+            catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+        }
+    }
+    private func executeControl(_ p: Proposal, target: DesktopTarget, token: UUID) async throws {
+        try Task.checkCancellation()
+        let before = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
+        try Task.checkCancellation()
+        guard generation == token, useAccessibility, lastPID == target.pid,
+              before.targets.contains(where: { $0.kind == target.kind && $0.label == target.label && CFEqual($0.element, target.element) && CFEqual($0.window, target.window) }) else {
+            throw RuntimeError.message("The active window or control changed. Ask again.")
+        }
+        var evidence = try Desktop.execute(target, proposal: p)
+        if evidence == .unverified {
+            // Poll only the explicitly selected application during this action.
+            for _ in 0..<6 {
+                try await Task.sleep(nanoseconds: 250_000_000)
+                guard generation == token, useAccessibility, lastPID == target.pid else { throw CancellationError() }
+                let after = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
+                if after.text != before.text { evidence = .observedChange; break }
+            }
+        }
+        try Task.checkCancellation(); guard generation == token else { return }
+        execution?.record(p, label: target.label, evidence: evidence)
+        response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
+            evidence == .observedChange ? "Pressed \(target.label). Window changed; task outcome not independently verified." :
+            "macOS accepted the press on \(target.label), but no change was observed. Stopped."
+        if !nativeOnly && evidence.permitsContinuation && execution?.canContinue == true {
+            try await proposeNext(token: token)
+        } else {
+            execution = nil
         }
     }
     func cancel() {
-        generation = UUID(); liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil; recorder?.stop(); recorder = nil
+        generation = UUID(); pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil; recorder?.stop(); recorder = nil
         if let audio { try? FileManager.default.removeItem(at: audio) }; audio = nil
         liveSpeech.stop(); liveRecording = false; liveTranscript = ""; speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"
     }

@@ -24,6 +24,8 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, CMSampleBufferIsValid(sampleBuffer), let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if let info = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let status = info.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
         let source = CIImage(cvPixelBuffer: buffer)
         guard let frame = context.createCGImage(source, from: source.extent) else { return }
         let request = VNRecognizeTextRequest()
@@ -41,6 +43,7 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
     private var token = UUID()
     private var currentPID: pid_t?
     private var currentTitle: String?
+    var isStreaming: Bool { stream != nil && latest != nil }
     private(set) var latest: ScreenObservation?
 
     func start(pid: pid_t, title: String, vision: Bool) async {

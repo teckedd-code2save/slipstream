@@ -28,11 +28,39 @@ Slipstream brings a small, summonable glass assistant to macOS. No permanent das
 - **Local-first:** hardware-aware model setup, resumable downloads and model reuse across app updates.
 - **Voice:** explicitly enabled hands-free listening, live captions, automatic turn submission, spoken answers, and a local Whisper chunk fallback.
 - **Live screen context:** opt-in window capture, incremental OCR and optional multimodal reasoning.
-- **Native commands:** simple application launches and exact accessibility commands bypass inference.
-- **Controlled execution:** proposed accessibility actions require confirmation; stale targets, repeated actions and unobserved effects stop the task.
+- **Native commands:** open, switch, hide, quit, search and chain named apps. Exact commands bypass inference.
+- **Controlled execution:** confirm inferred plans, quits and most accessibility actions. Explicit navigation can run directly when a unique control matches.
 - **Native macOS:** SwiftUI and AppKit, with builds for Apple Silicon and Intel.
 
 Slipstream is an **early developer preview**, not a production-validated autonomous computer agent. The design is intentionally small: a floating bubble, guided setup, and settings.
+
+## Architecture
+
+Slipstream first checks whether it already knows the command. For everything else, a small local model chooses the type of task. The selected executor model plans the steps. Native macOS code checks and carries out each action.
+
+```mermaid
+flowchart TD
+    A[Voice or typed request] --> B{Exact command?}
+    B -->|Yes| G{Safety checks}
+    B -->|No| C[Fast decision model]
+    C --> D[Executor model]
+    W[Optional window context] -->|Screen tasks| D
+    D -->|Answer| R[Reply]
+    D -->|Proposed action| G
+    G -->|Allowed| E[Native macOS executor]
+    G -->|Needs approval| H[Ask for confirmation]
+    H -->|Confirmed| E
+    G -->|Blocked| X[Stop and explain]
+    E --> V[Check the result]
+    V -->|Next screen step| D
+    V -->|Finished| R
+```
+
+**“Open Chrome, search for Swift concurrency, then open Rider.”**
+
+Slipstream recognizes the command directly, checks the steps and locates both apps. It sends the search to Chrome and opens Rider. If you also ask it to quit an app, it asks for confirmation before starting the plan.
+
+[How the models and safety checks work](docs/ARCHITECTURE.md) · [Test on a Mac](docs/DEVICE_TESTS.md) · [Roadmap](ROADMAP.md)
 
 ## Get started
 
@@ -52,14 +80,27 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 | Request | Path |
 | --- | --- |
 | `open Finder` | Native application launch |
-| `open Safari` | Native application launch |
+| `open Chrome, search for Swift concurrency, then open Rider` | Send a Google query to Chrome and launch Rider |
+| `switch to VS Code` | Activate a running editor |
+| `quit Xcode` | Request a normal quit after confirmation |
+| `hide Slack` | Hide a running app |
 | `press "Search"` | Exact accessibility target, with confirmation |
 | `replace text in "Search" with "hello"` | Exact accessibility target, with confirmation |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Use the window icon to attach the previously active application's front window. Start a listening session with the microphone button or menu bar. Speak naturally while the bubble is visible; Slipstream submits at the end of your utterance and listens again after replying. When the bubble is hidden, say “Slipstream” or “Hey Slipstream” before your request. Say “stop listening” or use the menu bar to end the session. The menu bar shows an active microphone. Voice requests use the previously active window by default when permission is granted; change this in Settings. Say “confirm” or “cancel” for proposed accessibility actions. Stop an active request from the bubble or menu bar. Drag the S logo to move the bubble; press Escape, click its close button, click outside or switch apps to dismiss it. Settings and setup dismiss the bubble before opening. Accessibility requires Privacy & Security → Accessibility; System & App Protection Override is not needed.
+Web searches send your query to Google through the specified browser or your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
+
+### Voice and window controls
+
+- Start listening with the microphone button or menu bar. Speak naturally while the bubble is visible. Say “Hey Slipstream” before a request when it is hidden.
+- Say “confirm” or “cancel” when prompted. Say “stop” during inference to interrupt the task, or “stop listening” to end the session. Use the menu bar while Slipstream is speaking.
+- Attach the previous app’s window with the window icon. Voice requests use that context by default when permission is available. You can change this in **Settings → Voice**.
+- Drag the S logo to move the bubble. Escape, the close button and outside clicks dismiss it. Dismissing the bubble leaves an active listening session running.
+- For control interaction, grant **Privacy & Security → Accessibility**. System & App Protection Override is unnecessary.
 
 ## Local models
+
+Setup downloads **Qwen2.5 0.5B** for fast decisions (about 400 MB). Existing users can add it in **Settings → Models**. Slipstream uses local rules if the decision model is missing or times out. Choose one executor profile below.
 
 | Profile | Model | Approx. model disk | Minimum RAM (heuristic) |
 | --- | --- | ---: | ---: |
@@ -68,25 +109,6 @@ Use the window icon to attach the previously active application's front window. 
 | Advanced | Qwen2.5-VL 7B | 6 GB | 16 GB |
 
 Estimates rather than benchmark results. The setup wizard recommends the 7B model only at 24 GB RAM or above, and defaults to Essential on Intel. All profiles use Whisper Base (148 MB) and optional macOS system voice synthesis. Model downloads need internet; inference is local. Model weights are not bundled in the DMG.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    V[Voice] --> P[Perception]
-    S[Window stream + OCR + AX] --> P
-    P --> R[Request router]
-    R --> N[Native fast path]
-    R --> D[Typed decision provider]
-    D --> L[Local model]
-    L --> D
-    D --> C[User confirmation]
-    C --> E[Native execution]
-    E --> O[Observe and verify]
-    O --> D
-```
-
-Read the [architecture guide](docs/ARCHITECTURE.md), [device test checklist](docs/DEVICE_TESTS.md), and [roadmap](ROADMAP.md). Dedicated decision-model inference, continuous semantic screen-change detection and fully streaming Whisper are planned; the fallback currently decodes short audio chunks.
 
 ## Build from source
 

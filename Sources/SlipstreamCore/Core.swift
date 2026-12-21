@@ -10,6 +10,7 @@ public struct ModelProfile: Identifiable, Equatable, Sendable {
     public static let essential = Self(id: "essential", name: "Essential", model: "qwen2.5:1.5b", vision: false, diskGB: 1.0, minimumRAM: 4)
     public static let everyday = Self(id: "everyday", name: "Everyday", model: "qwen2.5vl:3b", vision: true, diskGB: 3.2, minimumRAM: 8)
     public static let advanced = Self(id: "advanced", name: "Advanced", model: "qwen2.5vl:7b", vision: true, diskGB: 6.0, minimumRAM: 16)
+    public static let router = Self(id: "router", name: "Decision", model: "qwen2.5:0.5b", vision: false, diskGB: 0.4, minimumRAM: 4)
     public static let all = [essential, everyday, advanced]
     public static func recommended(ramGB: Int, freeGB: Double, appleSilicon: Bool) -> Self? {
         all.reversed().first { profile in

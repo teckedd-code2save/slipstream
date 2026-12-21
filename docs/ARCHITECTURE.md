@@ -1,25 +1,71 @@
-# Architecture
+# How Slipstream works
 
-Slipstream is a native SwiftPM macOS application. The bubble, setup wizard and settings are SwiftUI views hosted by AppKit windows. There is no browser runtime or server account.
+Voice and typing share one action pipeline. The decision model chooses a route, the executor model proposes actions, and native Swift code controls the Mac. Every action goes through a safety check, including direct commands that skip model inference.
 
-| Layer | Source | Responsibility |
-|---|---|---|
-| App shell | `App.swift`, `Bubble.swift`, `SetupView.swift`, `SettingsView.swift` | Menu, shortcut, glass surfaces |
-| Orchestration | `AssistantState.swift` | Task lifecycle, permissions, cancellation, confirmations |
-| Perception | `Desktop.swift`, `LiveScreen.swift`, `LiveSpeech.swift`, `ActiveSpeechSession.swift` | Window-scoped ScreenCaptureKit, OCR, AX candidates, on-device speech |
-| Core | `Sources/SlipstreamCore/Core.swift` | Typed proposals, native routes, validation, bounded evidence history |
-| Inference | `LocalRuntime.swift` | Private loopback Ollama, Whisper CLI, model installs |
-| Packaging | `scripts/package.sh`, `.github/workflows/macos.yml` | Pinned runtimes, separate architecture builds, checksum DMGs |
+```mermaid
+flowchart TD
+    A[Voice or typed request] --> B{Exact command?}
+    B -->|Yes| G{Safety checks}
+    B -->|No| C[Fast decision model]
+    C --> D[Executor model]
+    W[Optional window context] -->|Screen tasks| D
+    D -->|Answer| R[Reply]
+    D -->|Proposed action| G
+    G -->|Allowed| E[Native macOS executor]
+    G -->|Needs approval| H[Ask for confirmation]
+    H -->|Confirmed| E
+    G -->|Blocked| X[Stop and explain]
+    E --> V[Check the result]
+    V -->|Next screen step| D
+    V -->|Finished| R
+```
 
-## Perception and execution
+## Two ways through the pipeline
 
-1. The user initiates a request; screen access is explicitly attached. The selected window streams up to 2 FPS. Vision OCR runs off the UI thread and retains only the latest observation.
-2. Native exact commands bypass inference. Other requests use a typed decision-provider boundary with the selected local model.
-3. Accessibility targets must be unique/current and allowed. The user confirms each proposed accessibility action, with voice confirmation available during an active session. Exact native app launches execute directly.
-4. The executor rechecks identity and permissions, verifies text readback or observes a window change, and stops on unknown or repeated effects. A changed window is not proof of task success.
-5. A model-driven task can propose at most four confirmed actions. Cancellation invalidates pending work and stops capture.
+**“Open Chrome, search for Swift concurrency, then open Rider.”** The command parser combines the first two instructions into one browser search. The gate checks the whole plan. Slipstream locates Chrome and Rider before it starts, hands the Google search URL to Chrome and launches Rider. It can report that Chrome accepted the request. It cannot tell whether the results loaded from that handoff alone.
 
-An explicit active voice session uses on-device Apple Speech partial results and automatic end-of-utterance detection. When native recognition is unavailable, local Whisper decodes short speech chunks. The session pauses during inference and spoken output, then resumes; hidden-bubble requests require a wake phrase. No screen capture or inference is started by idle ambient speech. Continuous semantic screen-change interpretation, fully streaming Whisper and dedicated decision-model inference are planned.
+**“Find the search box in this window and enter Accra.”** With Accessibility and window context enabled, Slipstream lists the controls the app exposes. The executor model can propose an edit using one of those IDs. You see the label and replacement text. After confirmation, Slipstream checks that the original app, window and field still match, applies the change and reads the value back. It stops if the target changed.
+
+## What each component sees
+
+| Component | Input | Output |
+| --- | --- | --- |
+| Speech recognition | Microphone during an active session | Partial captions and a completed request |
+| Window stream | Selected app window, up to two frames per second | Latest frame and recognized text in memory |
+| Fast decision model | Current request text only | App management, window interaction or conversation |
+| Executor model | Request only for app plans. For window tasks it can also use recent conversation, controls, observed effects, OCR and a frame on vision profiles | A bounded app plan, a single control action or an answer |
+| Safety checks | Proposed action, arguments and relevant control details | Allow, ask for confirmation or block |
+| Native executor | Validated steps or a specific macOS control | App state, text readback or an observed change |
+
+## When Slipstream asks
+
+| Request | Behavior |
+| --- | --- |
+| Explicitly open, switch, hide or search | Runs directly after validation. Web searches send the query to Google through the chosen browser. |
+| Quit an app or run a model-generated app plan | Shows the entire plan for approval. A normal quit preserves the app’s save prompts. |
+| Press a unique navigation control such as Back | May run directly when you explicitly name it. |
+| Edit text or press another control | Asks for confirmation. Some sensitive labels are blocked and secure text fields are excluded. |
+| Missing permission, changed target, repeated control action or unverifiable effect | Stops and explains the problem. A changed window alone cannot establish task success. |
+
+Plans and control loops are limited to eight steps. Cancelling prevents future steps and leaves dispatched actions in place. There is no shell tool.
+
+## Local models and live input
+
+- **Decisions** use Qwen2.5 0.5B through Ollama with a two-second request timeout. Local rules take over on failure. Existing users can install the small model under **Settings → Models**.
+- **Planning** uses the selected Essential, Everyday or Advanced profile. On Macs with less than 16 GB of RAM, the runtime loads one model at a time, so switching can add latency.
+- **Voice** uses Apple’s on-device partial results or short local Whisper chunks. While the model works, say “stop” to interrupt. Speech recognition pauses during spoken feedback. Start hidden-bubble commands with “Hey Slipstream”.
+- **Window streaming** defaults off. Enable **Settings → Voice → Stream window while listening** to follow the active external app, even with the bubble hidden. Stop listening to end the session. Only recent observations matching the process and title are reused. Window content cannot authorize commands.
+
+## Code map
+
+| Start here | Responsibility |
+| --- | --- |
+| [AssistantState.swift](../Sources/Slipstream/AssistantState.swift) | Sessions, routing and cancellation |
+| [ActiveSpeechSession.swift](../Sources/Slipstream/ActiveSpeechSession.swift) and [LiveScreen.swift](../Sources/Slipstream/LiveScreen.swift) | Audio and window input |
+| [LocalRuntime.swift](../Sources/Slipstream/LocalRuntime.swift) | Model downloads, Ollama and Whisper |
+| [WorkspacePlan.swift](../Sources/SlipstreamCore/WorkspacePlan.swift) and [Core.swift](../Sources/SlipstreamCore/Core.swift) | Typed commands, safety rules and execution limits |
+| [WorkspaceExecutor.swift](../Sources/Slipstream/WorkspaceExecutor.swift) and [Desktop.swift](../Sources/Slipstream/Desktop.swift) | App management, web searches and Accessibility |
+| [WorkspaceTests.swift](../Tests/SlipstreamCoreTests/WorkspaceTests.swift) | Routing and safety regression tests |
 
 ## Storage and privacy
 
