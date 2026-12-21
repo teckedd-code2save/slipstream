@@ -93,7 +93,7 @@ Web searches send your query to Google through the specified browser or your def
 
 ### Voice and window controls
 
-- Start listening with the microphone button or menu bar. Speak naturally while the bubble is visible. Say “Hey Slipstream” before a request when it is hidden.
+- Start listening with the microphone button or menu bar. Speak naturally while the bubble is visible. When hidden, say “Hey Slipstream” or “Slippy” during an active listening session. Wait for the acknowledgement or include the command in the same breath.
 - Say “confirm” or “cancel” when prompted. Say “stop” during inference to interrupt the task, or “stop listening” to end the session. Use the menu bar while Slipstream is speaking.
 - Window context defaults on for voice and text when permission is available. The window icon and **Settings → Voice** share one saved preference. Turning it off stops any window stream. Continuous streaming remains opt-in.
 - Drag the S logo to move the bubble. Escape, the close button and outside clicks dismiss it. Dismissing the bubble leaves an active listening session running.

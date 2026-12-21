@@ -65,7 +65,7 @@ struct BubbleView: View {
                     if !state.activeTranscript.isEmpty {
                         Text(state.activeTranscript).font(.system(size:13)).lineLimit(3).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
                     } else {
-                        Text("Speak naturally. Say “Slipstream” when the window is hidden.").font(.caption).foregroundStyle(.secondary)
+                        Text("Speak naturally. Say “Hey Slipstream” or “Slippy” when hidden.").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.horizontal,18).padding(.vertical,8)
             }

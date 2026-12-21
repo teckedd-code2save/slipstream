@@ -253,7 +253,14 @@ import SlipstreamCore
         activeTranscript = clean
         // A visible, explicitly started conversation accepts natural speech.
         // In the background, require the assistant's name to avoid ambient requests.
-        if VoiceActivation.isWakeWord(clean) { if phase == "idle" { onShowBubble?() }; return }
+        if VoiceActivation.isWakeWord(clean) {
+            if phase == "idle" {
+                onShowBubble?()
+                response = "I’m listening."
+                NSSound(named: NSSound.Name("Pop"))?.play()
+            }
+            return
+        }
         let addressed = VoiceActivation.command(from: clean)
         guard let command = addressed ?? (bubbleVisible ? clean : nil) else { return }
         let lower = command.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))

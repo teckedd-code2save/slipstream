@@ -100,3 +100,16 @@ extension CoreTests {
         XCTAssertFalse(WindowContextPreference.read(prefs))
     }
 }
+
+extension CoreTests {
+    func testSpokenNamesAndPunctuation() {
+        for name in ["Hey, Slipstream!", "Hey... Slip Stream", "Slippy", "Hey, Slippy!", "Slip-stream"] {
+            XCTAssertTrue(VoiceActivation.isWakeWord(name))
+            XCTAssertEqual(VoiceActivation.command(from: name + ", Open Chrome."), "Open Chrome")
+        }
+        XCTAssertEqual(VoiceActivation.command(from: "Slippy, search for C++"), "search for C++")
+        XCTAssertNil(VoiceActivation.command(from: "Not now Slippy"))
+        XCTAssertNil(VoiceActivation.command(from: "Slippystone open Chrome"))
+        XCTAssertFalse(VoiceActivation.isWakeWord("Hey"))
+    }
+}

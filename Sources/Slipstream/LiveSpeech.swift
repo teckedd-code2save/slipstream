@@ -28,6 +28,7 @@ import SlipstreamCore
         let buffer = SFSpeechAudioBufferRecognitionRequest()
         buffer.requiresOnDeviceRecognition = true
         buffer.shouldReportPartialResults = true
+        buffer.contextualStrings = ["Hey Slipstream", "Slipstream", "Hey Slippy", "Slippy"]
         request = buffer
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)

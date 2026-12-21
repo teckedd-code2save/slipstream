@@ -169,21 +169,25 @@ public struct ExecutionSession: Sendable {
 
 /// Background speech is addressed explicitly; visible voice sessions are conversational.
 public enum VoiceActivation {
-    public static func isWakeWord(_ transcript: String) -> Bool {
-        let value = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        return ["slipstream", "slip stream", "hey slipstream", "hey slip stream"].contains(value)
-    }
-    public static func command(from transcript: String) -> String? {
-        let value = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-        for name in ["hey slipstream", "hey slip stream", "slipstream", "slip stream"] {
-            guard let prefix = value.range(of: name, options: [.anchored, .caseInsensitive]) else { continue }
-            let suffix = String(value[prefix.upperBound...])
-            guard let first = suffix.unicodeScalars.first, separators.contains(first) else { continue }
-            let command = suffix.trimmingCharacters(in: separators)
-            if !command.isEmpty { return command }
+    private static func remainder(_ transcript: String) -> String? {
+        let words = transcript.split { $0.isWhitespace || $0.isPunctuation }
+        guard !words.isEmpty else { return nil }
+        var i = words[0].lowercased() == "hey" ? 1 : 0
+        guard i < words.count else { return nil }
+        let name = words[i].lowercased()
+        if name == "slip" && i + 1 < words.count && words[i + 1].lowercased() == "stream" {
+            i += 1
+        } else if !["slipstream", "slippy", "slippie", "slipy"].contains(name) {
+            return nil
         }
-        return nil
+        let tail = transcript[words[i].endIndex...]
+        return String(tail.drop(while: { $0.isWhitespace || ",.!?—–-:;…".contains($0) }))
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+    }
+    public static func isWakeWord(_ transcript: String) -> Bool { remainder(transcript) == "" }
+    public static func command(from transcript: String) -> String? {
+        guard let value = remainder(transcript), !value.isEmpty else { return nil }
+        return value
     }
 }
 
