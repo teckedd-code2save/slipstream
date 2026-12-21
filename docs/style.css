@@ -27,3 +27,12 @@ footer{border-top:1px solid var(--line);padding:29px 0 25px;display:flex;align-i
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.actions a{transition:none}}
 /* Keep the actual product in view on a typical laptop display. */
 @media(min-width:761px){.hero{padding-top:56px}.headline{margin-bottom:30px}.eyebrow{margin-bottom:15px}h1{font-size:clamp(58px,7.3vw,88px);margin-bottom:20px}.lead{margin-bottom:23px}.compat{margin-top:13px}}
+
+.pipeline{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));list-style:none;padding:0;margin:0;gap:28px}
+.pipeline li{position:relative;border-top:1px solid var(--line);padding:16px 0}
+.pipeline strong,.pipeline span{display:block}
+.pipeline strong{font-size:17px;letter-spacing:-.02em}
+.pipeline span{font-size:14px;color:var(--muted);margin-top:6px}
+.pipeline li:not(:last-child)::after{content:"→";color:var(--lav);position:absolute;right:-21px;top:15px}
+.architecture-link{margin:12px 0 0;font-size:14px;color:var(--lav)}
+@media(max-width:860px){.pipeline{grid-template-columns:1fr;gap:0}.pipeline li{padding:14px 28px 14px 0}.pipeline li:not(:last-child)::after{content:"↓";right:4px}.pipeline span{margin-top:2px}.nav nav{gap:15px}}

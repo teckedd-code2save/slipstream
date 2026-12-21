@@ -33,20 +33,20 @@ struct BubbleView: View {
                 if state.phase == "idle" {
                     TextField("Ask Slipstream…",text:$state.prompt).textFieldStyle(.plain).font(.system(size:18)).focused($focused).onSubmit { state.submit() }
                 } else {
-                    Text(state.phase == "listening" ? (state.liveTranscript.isEmpty ? "Listening…" : state.liveTranscript) : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : (state.routingStatus.isEmpty ? "Thinking…" : state.routingStatus)).font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+                    Text(state.phase == "approval" ? "Confirm action" : (state.routingStatus.isEmpty ? "Thinking…" : state.routingStatus)).font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
                 }
                 if state.phase == "idle" {
                     Button { state.includeScreen.toggle() } label: { Image(systemName:state.includeScreen ? "macwindow.badge.plus" : "macwindow").font(.system(size:14)).foregroundStyle(state.includeScreen ? lavender : .secondary) }
                         .buttonStyle(.plain).help("Include the previously active window in this request").accessibilityLabel("Include front window").accessibilityValue(state.includeScreen ? "On" : "Off")
                 }
                 Button {
-                    if state.phase == "thinking" || state.phase == "transcribing" || state.phase == "approval" { state.cancel() }
+                    if state.phase == "thinking" || state.phase == "approval" { state.cancel() }
                     else if !state.prompt.isEmpty && state.phase == "idle" { state.submit() }
                     else { state.toggleMic() }
                 } label: {
                     Image(systemName:state.phase != "idle" || (state.activeListening && state.prompt.isEmpty) ? "stop.fill" : state.prompt.isEmpty ? "mic.fill" : "arrow.up")
                         .font(.system(size:17,weight:.medium)).frame(width:46,height:46).background(.primary.opacity(0.10),in:Circle())
-                }.buttonStyle(.plain).accessibilityLabel(state.phase == "listening" ? "Stop and transcribe" : state.phase != "idle" ? "Cancel" : state.prompt.isEmpty ? (state.activeListening ? "Stop active listening" : "Start active listening") : "Submit")
+                }.buttonStyle(.plain).accessibilityLabel(state.phase != "idle" ? "Cancel" : state.prompt.isEmpty ? (state.activeListening ? "Stop active listening" : "Start active listening") : "Submit")
                 Button(action:onDismiss) {
                     Image(systemName:"xmark").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
                         .frame(width:24,height:32).contentShape(Rectangle())

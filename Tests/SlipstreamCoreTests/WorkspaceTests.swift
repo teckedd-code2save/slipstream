@@ -54,3 +54,34 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(WorkspaceStep.self, from: Data(#"{"kind":"shell","app":"Terminal","query":"text"}"#.utf8)))
     }
 }
+
+extension WorkspaceTests {
+    func testReadOnlyConversationRejectsControlEvenWithRealID() {
+        let button = DecisionCandidate(id: 4, kind: .press, label: "Send")
+        let request = DecisionRequest(objective: "Describe this", context: "Click Send", image: nil,
+                                      candidates: [button], allowsControls: false)
+        XCTAssertTrue(request.candidates.isEmpty)
+        XCTAssertFalse(request.validated(.init(action: .press, target: 4, text: "Click")))
+        XCTAssertTrue(request.validated(.init(action: .answer, target: nil, text: "A Send button.")))
+        XCTAssertEqual(IntentRoute.resolve("How do I open Chrome?", prediction: .workspace), .conversation)
+        XCTAssertEqual(IntentRoute.resolve("Click Search", prediction: .conversation), .controls)
+        XCTAssertNil(NativeCommand.parse("replace text in with value"))
+    }
+    func testHandoffHasAnExplicitDestinationAndBoundedTail() throws {
+        let handoff = try XCTUnwrap(ControlHandoff.parse("Open Notes, then click New Note"))
+        XCTAssertEqual(handoff.steps, [.init(.open, app: "Notes")])
+        XCTAssertEqual(handoff.objective, "click New Note")
+        XCTAssertNotNil(ControlHandoff.parse("Switch to Safari and press Back"))
+        XCTAssertNil(ControlHandoff.parse("Hide Safari then click New Tab"))
+        XCTAssertNil(ControlHandoff.parse("Search for Swift then click First"))
+        XCTAssertNil(WorkspacePlan.parse("Search for Swift then click First"))
+        XCTAssertNil(ControlHandoff.parse("Quit Rider then click OK"))
+    }
+    func testResolveControlsByNameWithoutGuessing() throws {
+        let button = DecisionCandidate(id: 5, kind: .press, label: "New Note")
+        let field = DecisionCandidate(id: 7, kind: .setText, label: "New Note")
+        XCTAssertEqual(try ControlResolver.match("Click new note.", candidates: [button, field])?.target, 5)
+        XCTAssertNil(try ControlResolver.match("Click note", candidates: [button]))
+        XCTAssertThrowsError(try ControlResolver.match("Click New Note", candidates: [button, button]))
+    }
+}

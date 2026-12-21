@@ -27,3 +27,5 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Test switching, hiding and quitting an IDE with unsaved work. Cancel the plan, then confirm it. Verify the normal save dialog, no forced exit and no continuation while quit is unverified.
 - During model inference say “stop”. Verify delayed model responses never execute and a fresh request still works.
 - Check a unique Back button, duplicate Back controls, sensitive fields, model-generated plans, app switching during a pending edit and cancellation from the menu.
+- With window context attached, say “Open Notes, then click New Note”. Switch away before Notes gains focus. Confirm that the second step cannot land in another app. Repeat without changing focus and verify the confirmation.
+- Ask “How do I click Send?” while a real Send button is visible. Confirm the request produces only an answer.

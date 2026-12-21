@@ -73,11 +73,13 @@ public struct DecisionRequest: Sendable {
     public let candidates: [DecisionCandidate]
     public let history: [String]
     public let conversation: String
-    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "") {
+    public let allowsControls: Bool
+    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "", allowsControls: Bool = true) {
         self.objective = objective; self.context = context; self.image = image
-        self.candidates = candidates; self.history = history; self.conversation = conversation
+        self.allowsControls = allowsControls; self.candidates = allowsControls ? candidates : []; self.history = history; self.conversation = conversation
     }
     public func validated(_ proposal: Proposal) -> Bool {
+        guard allowsControls || proposal.action == .answer else { return false }
         var allowed: [Int: ActionKind] = [:]
         for c in candidates {
             guard c.kind != .answer, allowed[c.id] == nil else { return false }
@@ -108,6 +110,7 @@ public enum NativeCommand: Equatable, Sendable {
         if appCommand.hasPrefix("open "), let app = apps[String(appCommand.dropFirst(5))] { return .openApplication(app) }
         if lower.hasPrefix("press "), let label = quoted(String(trimmed.dropFirst(6))) { return .press(label) }
         if lower.hasPrefix("replace text in "), let range = trimmed.range(of: " with ", options: [.caseInsensitive]),
+           range.lowerBound >= trimmed.index(trimmed.startIndex, offsetBy: 16),
            let label = quoted(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 16)..<range.lowerBound])),
            let value = quoted(String(trimmed[range.upperBound...])), value.utf8.count <= 4000 {
             return .replaceText(label: label, text: value)

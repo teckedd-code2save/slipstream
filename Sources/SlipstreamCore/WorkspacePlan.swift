@@ -2,6 +2,17 @@ import Foundation
 
 public enum IntentRoute: String, Codable, Sendable {
     case workspace, controls, conversation
+    /// Explicit question and control forms take priority over a classifier guess.
+    public static func resolve(_ input: String, prediction: Self?) -> Self {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.range(of: #"(?i)^(how (do|can|would|to|does)|what|why|where|when|who|explain|describe|summarize|tell me about|do not|don't|never)\b"#, options: .regularExpression) != nil {
+            return .conversation
+        }
+        if text.range(of: #"(?i)^(?:please |can you |could you )?(?:click|press|replace|select|fill|type|go back|go forward)\b"#, options: .regularExpression) != nil {
+            return .controls
+        }
+        return prediction ?? fallback(text)
+    }
     public static func fallback(_ input: String) -> Self {
         let words = Set(input.lowercased().split { !$0.isLetter }.map(String.init))
         if !words.isDisjoint(with: ["click","press","type","edit","replace","select","fill"]) { return .controls }
@@ -92,7 +103,7 @@ public enum WorkspacePlan {
                 for name in browsers.sorted(by: { $0.count > $1.count }) where query.lowercased().hasSuffix(" in " + name) {
                     browser = name; query = String(query.dropLast(4 + name.count)); break
                 }
-                guard !query.isEmpty else { return nil }
+                guard !query.isEmpty, query.range(of: #"(?i)\b(then|and|,)\s+(click|type|press|replace|fill|select|send)\b"#, options: .regularExpression) == nil else { return nil }
                 if let prior = result.last, prior.kind == .open, prior.app.lowercased() == browser { result.removeLast() }
                 result.append(.init(.search, app: browser, query: query))
                 continue
@@ -106,5 +117,33 @@ public enum WorkspacePlan {
             result.append(.init(kind, app: name))
         }
         return result
+    }
+}
+
+/// The second stage is resolved only after the expected application gains focus.
+/// A search handoff cannot serve as evidence that a browser page has loaded.
+public struct ControlHandoff: Equatable, Sendable {
+    public let steps: [WorkspaceStep]
+    public let objective: String
+    public static func parse(_ input: String) -> Self? {
+        guard input.count <= 4000,
+              let boundary = input.range(of: #"(?i)(?:,\s*(?:then\s+)?|\s+(?:and then|then|and)\s+)(?=(click|press|replace text in|select|fill|type)\s)"#, options: .regularExpression),
+              let steps = WorkspacePlan.parse(String(input[..<boundary.lowerBound])),
+              steps.count < 8, let last = steps.last, last.kind == .open || last.kind == .focus,
+              steps.allSatisfy({ $0.kind == .open || $0.kind == .focus }) else { return nil }
+        return Self(steps: steps, objective: String(input[boundary.upperBound...]))
+    }
+}
+
+public enum ControlResolver {
+    /// Prefer a unique, named control to a model guess. Never choose between duplicates.
+    public static func match(_ input: String, candidates: [DecisionCandidate]) throws -> Proposal? {
+        let command = input.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+        guard let prefix = ["click ","press ","go "].first(where: { command.lowercased().hasPrefix($0) }) else { return nil }
+        let name = String(command.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if prefix == "go " && !["back","forward"].contains(name.lowercased()) { return nil }
+        let matches = candidates.filter { $0.kind == .press && $0.label.caseInsensitiveCompare(name) == .orderedSame }
+        if matches.count > 1 { throw RuntimeError.message("Several controls match \(name). Please choose a more specific target.") }
+        return matches.first.map { Proposal(action: .press, target: $0.id, text: "Use the named control") }
     }
 }

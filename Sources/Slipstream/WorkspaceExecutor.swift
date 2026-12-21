@@ -51,8 +51,12 @@ import SlipstreamCore
         return url
     }
 
+    struct Outcome {
+        let summary: String
+        let destination: URL
+    }
     static func run(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool,
-                    progress: (String) -> Void) async throws -> String {
+                    progress: (String) -> Void) async throws -> Outcome {
         switch ActionGate.workspace(steps, inferred: inferred) {
         case .block(let reason): throw RuntimeError.message(reason)
         case .confirm where !approved: throw RuntimeError.message("This plan needs confirmation.")
@@ -114,6 +118,7 @@ import SlipstreamCore
             }
         }
         try Task.checkCancellation()
-        return results.joined(separator: " ")
+        guard let destination = urls.last else { throw RuntimeError.message("No application was selected.") }
+        return Outcome(summary: results.joined(separator: " "), destination: destination.resolvingSymlinksInPath())
     }
 }

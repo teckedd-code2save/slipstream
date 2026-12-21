@@ -36,7 +36,7 @@ Slipstream is an **early developer preview**, not a production-validated autonom
 
 ## Architecture
 
-Slipstream first checks whether it already knows the command. For everything else, a small local model chooses the type of task. The selected executor model plans the steps. Native macOS code checks and carries out each action.
+Slipstream first checks whether it already knows the command. For everything else, a small local model chooses the type of task. The selected executor model plans the steps. Native macOS code checks and carries out each action. Conversation is read-only.
 
 ```mermaid
 flowchart TD
@@ -81,6 +81,7 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 | --- | --- |
 | `open Finder` | Native application launch |
 | `open Chrome, search for Swift concurrency, then open Rider` | Send a Google query to Chrome and launch Rider |
+| `open Notes, then click New Note` | Wait for Notes, check its controls and ask before clicking. Requires window context and Accessibility. |
 | `switch to VS Code` | Activate a running editor |
 | `quit Xcode` | Request a normal quit after confirmation |
 | `hide Slack` | Hide a running app |

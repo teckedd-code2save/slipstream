@@ -20,11 +20,13 @@ flowchart TD
     V -->|Finished| R
 ```
 
-## Two ways through the pipeline
+## Three requests, three paths
 
 **“Open Chrome, search for Swift concurrency, then open Rider.”** The command parser combines the first two instructions into one browser search. The gate checks the whole plan. Slipstream locates Chrome and Rider before it starts, hands the Google search URL to Chrome and launches Rider. It can report that Chrome accepted the request. It cannot tell whether the results loaded from that handoff alone.
 
 **“Find the search box in this window and enter Accra.”** With Accessibility and window context enabled, Slipstream lists the controls the app exposes. The executor model can propose an edit using one of those IDs. You see the label and replacement text. After confirmation, Slipstream checks that the original app, window and field still match, applies the change and reads the value back. It stops if the target changed.
+
+**“Open Notes, then click New Note.”** With window context and Accessibility enabled, Slipstream opens Notes and waits up to three seconds for its window. Only the newly focused app's controls are eligible. A unique matching button skips model inference and still passes through the safety gate. Duplicate matches stop the request. A browser search cannot trigger this handoff because a browser accepting a URL tells us nothing about the loaded page.
 
 ## What each component sees
 
@@ -36,6 +38,12 @@ flowchart TD
 | Executor model | Request only for app plans. For window tasks it can also use recent conversation, controls, observed effects, OCR and a frame on vision profiles | A bounded app plan, a single control action or an answer |
 | Safety checks | Proposed action, arguments and relevant control details | Allow, ask for confirmation or block |
 | Native executor | Validated steps or a specific macOS control | App state, text readback or an observed change |
+
+## What keeps the stages separate
+
+- **Conversation is read-only.** The model receives no actionable control IDs in its candidate list. The output schema permits answers only, and the validator rejects an action even if the model guesses a real control ID.
+- **App plans use only your request.** The planner cannot turn an instruction on a web page into an app launch or a search query. A failed app plan falls back to a read-only answer.
+- **Control tasks bind to a specific window.** Slipstream checks the app, focused window and control again before execution. It discards the old frame before asking for another step.
 
 ## When Slipstream asks
 

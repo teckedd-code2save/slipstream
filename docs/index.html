@@ -17,7 +17,7 @@
   <header class="nav shell">
     <a class="brand" href="./" aria-label="Slipstream home"><img src="assets/mark.svg" alt="" width="35" height="35"><span>Slipstream</span></a>
     <nav aria-label="Main navigation">
-      <a href="#experience">Experience</a><a href="#local">Local models</a><a href="https://github.com/teckedd-code2save/slipstream">GitHub <span aria-hidden="true">↗</span></a>
+      <a href="#experience">Experience</a><a href="#architecture">Architecture</a><a href="#local">Local models</a><a href="https://github.com/teckedd-code2save/slipstream">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
     <a class="nav-cta" href="https://github.com/teckedd-code2save/slipstream/releases">Download <span aria-hidden="true">↓</span></a>
   </header>
@@ -41,13 +41,24 @@
     <section class="experience shell" id="experience" aria-labelledby="experience-title">
       <div class="section-heading"><h2 id="experience-title">Present when you need it.<br><span>Quiet when you don't.</span></h2><p>One shortcut. A small floating bubble. No workspace to manage, no permanent dashboard, no cloud account.</p></div>
       <div class="features">
-        <article><span class="feature-icon" aria-hidden="true">◌</span><h3>Speak naturally</h3><p>On-device speech recognition, with a local Whisper fallback. Review your words before sending.</p></article>
-        <article><span class="feature-icon" aria-hidden="true">▣</span><h3>See your window</h3><p>Explicitly attach the active window. Live capture, OCR and accessibility context help ground each task.</p></article>
-        <article><span class="feature-icon" aria-hidden="true">↳</span><h3>Act with approval</h3><p>Native shortcuts bypass inference. Accessibility actions are proposed, confirmed and checked against fresh state.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">◌</span><h3>Speak naturally</h3><p>Start listening once. Watch live captions and pause to submit. Say “stop” to interrupt a task.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">▣</span><h3>See your window</h3><p>Attach a window to one request or stream it while listening. Slipstream reads text and checks which controls are available.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">↳</span><h3>Control your apps</h3><p>Open apps, switch editors and search the web. Slipstream asks before quitting an app, running a model-generated plan or editing text.</p></article>
       </div>
     </section>
+    <section class="local shell" id="architecture" aria-labelledby="architecture-title">
+      <div class="section-heading"><h2 id="architecture-title">From request to action.</h2><p>Exact commands skip both models and go straight to safety checks. Other requests follow this path.</p></div>
+      <ol class="pipeline" aria-label="How a desktop request works">
+        <li><strong>Listen</strong><span>Voice or text, with optional window context</span></li>
+        <li><strong>Decide</strong><span>Qwen 0.5B identifies the kind of task</span></li>
+        <li><strong>Plan</strong><span>Your executor model proposes the steps</span></li>
+        <li><strong>Check</strong><span>Rules allow, ask for approval or block</span></li>
+        <li><strong>Act and verify</strong><span>Native macOS code runs the action and checks the result</span></li>
+      </ol>
+      <p class="architecture-link"><a href="https://github.com/teckedd-code2save/slipstream/blob/main/docs/ARCHITECTURE.md">Explore the architecture and examples ↗</a></p>
+    </section>
     <section class="local shell" id="local" aria-labelledby="local-title">
-      <div class="section-heading"><h2 id="local-title">Local by design.</h2><p>Choose a model that fits your Mac. The guided setup handles downloads, verification and reuse when you update.</p></div>
+      <div class="section-heading"><h2 id="local-title">Local by design.</h2><p>Choose an executor model that fits your Mac. The guided setup handles downloads, verification and reuse when you update.</p></div>
       <div class="duo">
         <figure><img src="assets/setup-concept.webp" width="1536" height="1024" loading="lazy" alt="Concept for the native Slipstream guided model setup window"><figcaption>Guided setup · design concept</figcaption></figure>
         <figure><img src="assets/settings-concept.webp" width="1536" height="1024" loading="lazy" alt="Concept for Slipstream's native glass preferences window"><figcaption>Settings · design concept</figcaption></figure>

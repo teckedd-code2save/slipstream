@@ -111,7 +111,7 @@ final class BubblePanel: NSPanel {
         guard panel?.isVisible == true else { return }
         stopOutsideMonitoring()
         state.bubbleVisible = false
-        if !state.activeListening || state.phase == "approval" || state.phase == "listening" || state.phase == "transcribing" {
+        if !state.activeListening || state.phase == "approval" {
             state.cancel(); state.response = ""; state.prompt = ""; state.includeScreen = false
         }
         panel?.orderOut(nil)
