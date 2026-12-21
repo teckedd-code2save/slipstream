@@ -55,3 +55,25 @@ extension CoreTests {
         XCTAssertFalse(DecisionRequest(objective: "", context: "", image: nil, candidates: [a,a]).validated(p))
     }
 }
+
+extension CoreTests {
+    func testQuestionsNeverRequireControls() {
+        let button = DecisionCandidate(id: 2, kind: .press, label: "Next")
+        for objective in ["Hello", "What is 19 plus 23?", "Can you hear me?", "Read the number", "How do I press Next?"] {
+            let question = DecisionRequest(objective: objective, context: "", image: nil, candidates: [button])
+            XCTAssertFalse(question.shouldPlanAction)
+        }
+        let unattached = DecisionRequest(objective: "Press Next", context: "", image: nil, candidates: [])
+        XCTAssertFalse(unattached.shouldPlanAction)
+        XCTAssertFalse(unattached.validated(.init(action: .press, target: 23, text: "42")))
+        XCTAssertTrue(unattached.validated(.init(action: .answer, target: nil, text: "42")))
+    }
+    func testExplicitControlRequestStillRequiresValidTargets() {
+        let button = DecisionCandidate(id: 2, kind: .press, label: "Next")
+        let request = DecisionRequest(objective: "Could you please click Next?", context: "", image: nil, candidates: [button])
+        XCTAssertTrue(request.shouldPlanAction)
+        XCTAssertTrue(request.validated(.init(action: .press, target: 2, text: "Next")))
+        XCTAssertFalse(request.validated(.init(action: .press, target: 23, text: "Next")))
+        XCTAssertFalse(request.validated(.init(action: .setText, target: 2, text: "Next")))
+    }
+}

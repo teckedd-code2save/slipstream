@@ -11,6 +11,21 @@ enum Access: String, CaseIterable, Identifiable {
     var title: String { switch self { case .microphone: return "Microphone"; case .screen: return "Screen recording"; case .accessibility: return "Accessibility" } }
     var icon: String { switch self { case .microphone: return "mic"; case .screen: return "display"; case .accessibility: return "accessibility" } }
     var detail: String { switch self { case .microphone: return "For voice instructions"; case .screen: return "To understand your front window"; case .accessibility: return "To interact with applications" } }
+    // A general AX trust check can succeed for a single target on macOS 27.3.
+    // The system still authorizes each actual request to that app.
+    static var usesAppSelection: Bool {
+        if #available(macOS 27.3, *) { return true }
+        return false
+    }
+    static var controlInstructions: String {
+        if usesAppSelection {
+            return "Privacy & Security → System & App Protection Override → + → Slipstream → Choose Apps. Select only the apps you need and use Ask First. If Slipstream is missing, select it from Applications."
+        }
+        if #available(macOS 27.0, *) {
+            return "Enable Slipstream in Privacy & Security → Device Control and Data Access."
+        }
+        return "Enable Slipstream in Privacy & Security → Accessibility."
+    }
     var granted: Bool {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -32,7 +47,9 @@ enum Access: String, CaseIterable, Identifiable {
     }
     func openSettings() {
         let pane: String
-        switch self { case .microphone: pane = "Privacy_Microphone"; case .screen: pane = "Privacy_ScreenCapture"; case .accessibility: pane = "Privacy_Accessibility" }
+        switch self { case .microphone: pane = "Privacy_Microphone"; case .screen: pane = "Privacy_ScreenCapture"; case .accessibility:
+            // The old link may only reach the privacy overview on 27.3.
+            pane = Self.usesAppSelection ? "" : "Privacy_Accessibility" }
         let destination = "x-apple.systempreferences:com.apple.preference.security" + (pane.isEmpty ? "" : "?\(pane)")
         if let url = URL(string: destination), NSWorkspace.shared.open(url) { return }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") { NSWorkspace.shared.open(url) }

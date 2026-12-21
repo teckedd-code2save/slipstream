@@ -93,7 +93,13 @@ struct SettingsView: View {
             SectionTitle(title:"Voice",subtitle:"Speak naturally, with on-device transcription.")
             GlassGroup {
                 LineRow(title:"Spoken responses") { Toggle("Spoken responses",isOn:$state.speak).labelsHidden().toggleStyle(.switch) }
-                Divider(); LineRow(title:"Speech model") { Text("Whisper Base · multilingual").foregroundStyle(.secondary) }
+                Divider(); LineRow(title:"Use Whisper for recording") {
+                    Toggle("Use Whisper for recording", isOn: $state.preferWhisper).labelsHidden().toggleStyle(.switch)
+                        .disabled(!state.whisperReady || state.phase != "idle")
+                }
+                Divider(); LineRow(title:"Speech model") {
+                    Text(state.preferWhisper && state.whisperReady ? "Whisper Base · after Stop" : "Apple on-device when available").foregroundStyle(.secondary)
+                }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
             Text("Tap the microphone to start recording, then tap again to transcribe. Review the transcript before submitting.").foregroundStyle(.secondary).font(.caption)

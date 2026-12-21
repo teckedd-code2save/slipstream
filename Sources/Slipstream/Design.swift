@@ -73,12 +73,18 @@ struct PermissionRows: View {
     @ObservedObject var state: AssistantState
     var body: some View {
         ForEach(Access.allCases) { access in
+            let granted = access.granted
+            let appSelection = access == .accessibility && Access.usesAppSelection
             HStack(spacing:12) {
                 Image(systemName:access.icon).font(.system(size:17)).frame(width:24)
                 VStack(alignment:.leading,spacing:3) { Text(access.title).font(.system(size:13,weight:.medium)); Text(access.detail).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                Text(access.granted ? (state.permissionEnabled(access) ? "Allowed" : "Disabled") : "Not granted").font(.caption).foregroundStyle(.secondary)
-                if access.granted {
+                let enabledStatus = appSelection ? "Configured" : "Allowed"
+                Text(granted ? (state.permissionEnabled(access) ? enabledStatus : "Disabled") : "Not granted").font(.caption).foregroundStyle(.secondary)
+                if granted {
+                    if appSelection {
+                        Button("Manage apps") { access.openSettings() }.controlSize(.small)
+                    }
                     Toggle(access.title,isOn: Binding(get:{ state.permissionEnabled(access) },set:{ state.setPermission(access,enabled:$0) })).labelsHidden().toggleStyle(.switch).tint(lavender)
                 } else {
                     Button("Grant") { state.setPermission(access, enabled:true) }.controlSize(.small)
@@ -92,7 +98,10 @@ struct PermissionRows: View {
             Button("Recheck permissions") { state.permissionsRevision += 1 }.controlSize(.small)
         }
         if !Access.accessibility.granted {
-            Text("In System Settings, open Privacy & Security → Accessibility, then enable Slipstream. System & App Protection Override is not required.")
+            Text(Access.controlInstructions)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        } else if Access.usesAppSelection && state.useAccessibility {
+            Text("Access can vary by app. Review Slipstream in Privacy & Security → System & App Protection Override.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         Color.clear.frame(height:0).task {

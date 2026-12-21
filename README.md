@@ -57,7 +57,17 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 | `replace text in "Search" with "hello"` | Exact accessibility target, with confirmation |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Use the window icon to attach the previously active application's front window. The microphone button starts and stops recording; review the transcript before submitting. Stop an active request from the bubble or menu bar. Drag the S logo to move the bubble; press Escape, click its close button, click outside or switch apps to dismiss it. Settings and setup dismiss the bubble before opening. Accessibility requires Privacy & Security → Accessibility; System & App Protection Override is not needed.
+Use the window icon to attach the previously active application's front window. The microphone button starts and stops recording; review the transcript before submitting. Stop an active request from the bubble or menu bar. Drag the S logo to move the bubble; press Escape, click its close button, click outside or switch apps to dismiss it. Settings and setup dismiss the bubble before opening.
+
+### Window and app permissions
+
+In **System Settings → Privacy & Security**, choose the capabilities you want to test.
+
+- **Window context** uses Screen & System Audio Recording (Screen Recording on older releases). Add Slipstream from Applications to the screen recording list. If macOS prompts you, quit and reopen the installed app.
+- **App control on macOS 27.3 or later** uses System & App Protection Override. Click **+**, select Slipstream, then **Choose Apps**. Start with TextEdit and **Ask First**. If Slipstream is missing, browse to `/Applications/Slipstream.app`. For an existing entry, click its info button to review the allowed apps. The general permission indicator does not guarantee access to every app.
+- **App control on earlier versions** uses Device Control and Data Access on macOS 27.0–27.2 or Accessibility on older releases.
+
+To test, open a disposable TextEdit document, press Option + Space, and attach the window. Approve the temporary TextEdit request if you want to proceed. If the prompt interrupts the request, summon Slipstream and attach the window again. See [Apple’s guidance on choosing specific apps](https://support.apple.com/en-us/149699).
 
 ## Local models
 

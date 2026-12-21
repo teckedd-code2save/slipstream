@@ -75,6 +75,16 @@ public struct DecisionRequest: Sendable {
         self.objective = objective; self.context = context; self.image = image
         self.candidates = candidates; self.history = history
     }
+    /// Only an explicit action request with a real target should enter the action planner.
+    /// Ordinary replies never become executable proposals, even if they look like JSON.
+    public var shouldPlanAction: Bool {
+        guard !candidates.isEmpty else { return false }
+        let input = objective.trimmingCharacters(in: .whitespacesAndNewlines)
+        let verbs = "click|press|tap|select|choose|toggle|check|uncheck|type|enter|replace|fill|set|change|open|switch|enable|disable|turn|navigate|go|scroll|find|search|write|insert|edit|update|rename|paste"
+        return input.range(of: #"^(?:(?:can|could|would|will) you )?(?:please )?(?:"# + verbs + #")\b"#,
+                           options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     public func validated(_ proposal: Proposal) -> Bool {
         var allowed: [Int: ActionKind] = [:]
         for c in candidates {

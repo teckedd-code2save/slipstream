@@ -49,6 +49,11 @@ import SlipstreamCore
     private var perception: Task<Void, Never>?
     private let liveScreen = LiveScreen()
     private var nativeOnly = false
+    @Published var preferWhisper = UserDefaults.standard.bool(forKey: "preferWhisper") {
+        didSet { UserDefaults.standard.set(preferWhisper, forKey: "preferWhisper") }
+    }
+    @Published var micLevel: Double?
+    private var meter: Task<Void, Never>?
     private var recorder: AVAudioRecorder?
     private let liveSpeech = LiveSpeech()
     private var liveRecording = false
@@ -132,6 +137,7 @@ import SlipstreamCore
         if work != nil || pending != nil { cancel(); return }
         guard !installing else { response = "Finish or pause model installation first."; return }
         guard useMicrophone else { response = "Microphone disabled in Settings."; return }
+        speech.stopSpeaking(at: .immediate)
         let token = UUID(); generation = token; phase = "listening"; response = ""; liveTranscript = ""
         work = Task {
             defer { if generation == token { work = nil } }
@@ -139,17 +145,33 @@ import SlipstreamCore
             guard generation == token, !Task.isCancelled else { return }
             guard Access.microphone.granted, useMicrophone else { response = "Grant microphone access in Settings."; phase = "idle"; return }
             do {
-                let started = (try? await liveSpeech.start { [weak self] text in
-                    guard self?.generation == token else { return }
-                    self?.liveTranscript = text
-                }) == true
+                var started = false
+                if !preferWhisper || !whisperReady {
+                    started = (try? await self.liveSpeech.start { [weak self] text in
+                        guard self?.generation == token else { return }
+                        self?.liveTranscript = text
+                    }) == true
+                }
                 guard generation == token, !Task.isCancelled else { if started { liveSpeech.stop() }; return }
                 if started { liveRecording = true; return }
                 guard whisperReady else { response = "Offline speech is unavailable. Install Whisper in Setup."; phase = "idle"; return }
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent("slipstream-\(UUID().uuidString).wav")
                 let r = try AVAudioRecorder(url: file, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false])
-                guard r.record() else { throw RuntimeError.message("Microphone recording could not start.") }
+                r.isMeteringEnabled = true
+                guard r.prepareToRecord(), r.record() else {
+                    try? FileManager.default.removeItem(at: file)
+                    throw RuntimeError.message("Recording failed. Check Sound → Input and Microphone permissions.")
+                }
                 recorder = r; audio = file
+                micLevel = 0
+                meter = Task { [weak self, weak r] in
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                        guard let self, self.generation == token, let r, self.recorder === r else { return }
+                        r.updateMeters()
+                        self.micLevel = min(1, max(0, (Double(r.averagePower(forChannel: 0)) + 60) / 60))
+                    }
+                }
             } catch { response = error.localizedDescription; phase = "idle" }
         }
     }
@@ -166,14 +188,21 @@ import SlipstreamCore
                 }
                 guard generation == token, !Task.isCancelled else { return }
                 let text = liveSpeech.latest.trimmingCharacters(in: .whitespacesAndNewlines)
-                if text.isEmpty { response = "No local speech recognized. Try again or install Whisper." }
+                if text.isEmpty { response = "No speech recognized. Try Settings → Voice → Use Whisper for recording." }
                 else { prompt = text; response = liveSpeech.final ? "Review the transcript, then press Return." : "Partial transcript — review before submitting." }
             }
             return
         }
+        meter?.cancel(); meter = nil; micLevel = nil
+        let duration = recorder?.currentTime ?? 0
         recorder?.stop(); recorder = nil
         guard let file = audio else { phase = "idle"; return }
         audio = nil
+        guard duration >= 0.35 else {
+            try? FileManager.default.removeItem(at: file)
+            response = "Recording was too short. Tap the mic, speak, then tap Stop."
+            phase = "idle"; return
+        }
         let token = UUID(); generation = token; phase = "transcribing"
         work = Task {
             defer { try? FileManager.default.removeItem(at: file); if generation == token { work = nil; if phase != "approval" { phase = "idle"; liveScreen.stop() } } }
@@ -313,6 +342,7 @@ import SlipstreamCore
         }
     }
     func cancel() {
+        meter?.cancel(); meter = nil; micLevel = nil
         generation = UUID(); liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil; recorder?.stop(); recorder = nil
         if let audio { try? FileManager.default.removeItem(at: audio) }; audio = nil
         liveSpeech.stop(); liveRecording = false; liveTranscript = ""; speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"

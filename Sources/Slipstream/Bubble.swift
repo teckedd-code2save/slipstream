@@ -32,6 +32,11 @@ struct BubbleView: View {
                 Rectangle().fill(.primary.opacity(0.13)).frame(width:1,height:34)
                 if state.phase == "idle" {
                     TextField("Ask Slipstream…",text:$state.prompt).textFieldStyle(.plain).font(.system(size:18)).focused($focused).onSubmit { state.submit() }
+                } else if state.phase == "listening", let level = state.micLevel {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Listening · Tap Stop to transcribe").font(.system(size: 13))
+                        ProgressView(value: level).tint(lavender).accessibilityLabel("Microphone level")
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Text(state.phase == "listening" ? (state.liveTranscript.isEmpty ? "Listening…" : state.liveTranscript) : state.phase == "transcribing" ? "Transcribing…" : state.phase == "approval" ? "Confirm action" : "Thinking…").font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
                 }
