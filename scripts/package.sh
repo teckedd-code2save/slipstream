@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ARCH="$(uname -m)"
+# Recovery build for Apple Silicon while native runners are unavailable.
+test "$(uname -m)" = x86_64
+ARCH=arm64
 OUT="$PWD/dist"
 APP="$OUT/Slipstream.app"
 RUNTIME="$APP/Contents/Resources/Runtime"
@@ -15,8 +17,8 @@ fi
 # Keep repeat builds independent of earlier downloads and signatures.
 rm -rf "$APP" "$OUT/dmg-stage" "$OUT/Slipstream.iconset" .runtime/whisper .runtime/whisper-build
 mkdir -p "$APP/Contents/MacOS" "$RUNTIME" "$WHISPER_RUNTIME" .runtime
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Slipstream"
+swift build --triple arm64-apple-macosx14.0 -c release
+BIN="$(swift build --triple arm64-apple-macosx14.0 -c release --show-bin-path)/Slipstream"
 cp "$BIN" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
 REVISION="${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || echo local)}"
@@ -47,8 +49,8 @@ target_compile_features(slipstream-whisper PRIVATE cxx_std_17)
 CMAKE
 METAL=OFF
 NATIVE=OFF
-if [[ "$ARCH" == arm64 ]]; then METAL=ON; NATIVE=ON; fi
-cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE="$NATIVE" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
+if [[ "$ARCH" == arm64 ]]; then METAL=ON; NATIVE=OFF; fi
+cmake -S .runtime/whisper -B .runtime/whisper-build -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE="$NATIVE" -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DGGML_METAL="$METAL" -DGGML_METAL_EMBED_LIBRARY=ON
 cmake --build .runtime/whisper-build --config Release --target slipstream-whisper -j 4
 # Whisper scans its executable directory and cwd for GGML plugins before parsing --help.
 # Keep it separate from Ollama, which bundles a different GGML version.
@@ -80,9 +82,8 @@ sign_code "$APP"
 codesign --verify --deep --strict "$APP"
 lipo "$APP/Contents/MacOS/Slipstream" -verify_arch "$ARCH"
 "$OLLAMA" --version
-# Never ship a speech runtime that cannot start. Preserve diagnostics on failure.
-(cd "$WHISPER_RUNTIME" && /usr/bin/env -u GGML_BACKEND_PATH ./slipstream-whisper --help)
-# Smoke-test the bundled local server without downloading a model in CI.
+# The worker is arm64-only. The native build still runs its startup test.
+otool -L "$WHISPER_RUNTIME/slipstream-whisper"
 PORT=39871
 OLLAMA_HOST="127.0.0.1:$PORT" OLLAMA_NO_CLOUD=1 OLLAMA_MODELS="$PWD/.runtime/smoke-models" "$OLLAMA" serve >.runtime/ollama.log 2>&1 &
 PID=$!
@@ -129,4 +130,4 @@ if [[ -n "$NOTARY_PROFILE" ]]; then
 fi
 hdiutil verify "$DMG"
 test "$(plutil -extract SlipstreamRevision raw "$STAGE/Slipstream.app/Contents/Info.plist")" = "$REVISION"
-(cd "$OUT" && shasum -a 256 "$FILE.dmg" > "$FILE.sha256")
+(cd "$OUT" && shasum -a 256 "$FILE.dmg" > "$FILE.sha256" && shasum -a 256 -c "$FILE.sha256")

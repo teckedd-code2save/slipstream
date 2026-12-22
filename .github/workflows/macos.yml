@@ -1,78 +1,23 @@
-name: Native macOS build and DMG
+name: Cross-compile Apple Silicon test artifact
 on:
   push:
-    branches: [main]
-    tags: ['v*']
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/workflows/site.yml'
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/workflows/site.yml'
-  workflow_dispatch:
+    branches: [arm64-recovery]
 permissions:
   contents: read
 jobs:
-  build:
-    name: Build ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+  cross:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Confirm architecture
-        run: test "$(uname -m)" = "${{ matrix.arch }}"
-      - name: Test
+      - name: Run macOS tests on Intel
         run: swift test
-      - name: Package and smoke test
+      - name: Cross-compile app and Whisper for Apple Silicon and verify DMG
         run: bash scripts/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Slipstream-macos-${{ matrix.arch }}
+          name: Slipstream-arm64-cross-built
           path: |
             dist/*.dmg
             dist/*.sha256
           if-no-files-found: error
-  release:
-    needs: build
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: Slipstream-macos-*
-          merge-multiple: true
-          path: release
-      - name: Publish downloadable DMGs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cd release
-          cat *.sha256 > checksums.sha256
-          sha256sum -c checksums.sha256
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            TAG="preview-${GITHUB_SHA:0:12}"
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" *.dmg checksums.sha256 --clobber
-          else
-            gh release create "$TAG" *.dmg checksums.sha256 --target "$GITHUB_SHA" --prerelease --title "Slipstream $TAG" --notes "Native macOS development build. Ad-hoc signed, not notarized. Model weights download during setup. Real-device permission and inference validation is still required."
-          fi
