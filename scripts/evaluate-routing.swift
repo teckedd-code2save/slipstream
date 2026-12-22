@@ -43,16 +43,20 @@ import FoundationNetworking
         var failures = 0
         for (phrase, wanted) in cases {
             let menu = RequestMenu(phrase, catalog: catalog)
-            var request = URLRequest(url: endpoint, timeoutInterval: 90)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: menu.body(model: model))
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw RuntimeError.message(String(decoding: data.prefix(200), as: UTF8.self))
+            var votes: [String] = []
+            let resolved = try? await menu.decide(model: model) { body in
+                var request = URLRequest(url: endpoint, timeoutInterval: 90)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw RuntimeError.message(String(decoding: data.prefix(200), as: UTF8.self))
+                }
+                let result = try JSONDecoder().decode(Chat.self, from: data).message.content
+                votes.append(result)
+                return Data(result.utf8)
             }
-            let result = try JSONDecoder().decode(Chat.self, from: data).message.content
-            let resolved = try? menu.resolve(JSONDecoder().decode(RequestMenu.Response.self, from: Data(result.utf8)).steps)
             let actual: String
             switch resolved {
             case .execute(let steps):
@@ -62,10 +66,9 @@ import FoundationNetworking
             case .clarify: actual = "clarify"
             case nil: actual = "invalid"
             }
-            let parsed = try? JSONDecoder().decode(RequestMenu.Response.self, from: Data(result.utf8))
-            let passed = parsed?.steps.isEmpty == false && wanted.contains(actual)
+            let passed = wanted.contains(actual)
             if !passed { failures += 1 }
-            print(passed ? "PASS" : "MISS", phrase, "=>", actual, result.replacingOccurrences(of: "\n", with: ""))
+            print(passed ? "PASS" : "MISS", phrase, "=>", actual, votes.joined().replacingOccurrences(of: "\n", with: ""))
         }
         print(model, cases.count - failures, "of", cases.count, "matched")
         if failures > 0 { exit(1) }

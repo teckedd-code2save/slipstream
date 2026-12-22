@@ -146,9 +146,11 @@ struct MacHardware {
 
     func understand(_ menu: RequestMenu, model: String) async throws -> RequestPlan {
         if server?.isRunning != true { try await start() }
-        let bytes = try await data("api/chat", menu.body(model: model))
-        let result = try decodeReply(RequestMenu.Response.self, from: bytes)
-        return try menu.resolve(result.steps)
+        return try await menu.decide(model: model) { body in
+            let bytes = try await self.data("api/chat", body)
+            let reply = try JSONDecoder().decode(Reply.self, from: bytes)
+            return Data(reply.message.content.utf8)
+        }
     }
 
     private struct Reply: Decodable {

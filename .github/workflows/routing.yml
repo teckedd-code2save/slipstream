@@ -2,7 +2,7 @@ name: Local model routing examples
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, routing-lab]
     paths:
       - 'Sources/SlipstreamCore/RequestPlan.swift'
       - 'scripts/evaluate-routing.swift'
