@@ -142,7 +142,7 @@ import SlipstreamCore
                         let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("The selected app exited.") }
                         if step.kind == .visit {
-                            results.append("Opened YouTube in " + name + ".")
+                            results.append("Opened " + (step.query.isEmpty ? "YouTube" : step.query) + " in " + name + ".")
                             continue
                         }
                         if step.kind == .play {

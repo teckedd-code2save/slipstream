@@ -41,7 +41,7 @@ App discovery caches app locations for 60 seconds. It refreshes running apps and
 
 Window streaming is optional. The default is per-request context with permission. Conversation requests have no control candidates. The planner receives the request and app metadata independently of screenshots and OCR.
 
-Only a matching goal enables search or playback. Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. After navigation it checks the selected video’s player through Accessibility. If the player shows Play, it can press once and look for Pause. Missing evidence leaves playback unverified.
+A direct website command such as “Go to docs.swift.org in Chrome” opens an HTTPS origin from the request. The model cannot supply a domain. Only a matching goal enables search or playback. Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. After navigation it checks the selected video’s player through Accessibility. If the player shows Play, it can press once and look for Pause. Missing evidence leaves playback unverified.
 
 ## Permissions
 

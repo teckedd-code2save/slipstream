@@ -27,7 +27,32 @@ public enum InstantCommand {
             .split(whereSeparator: \.isWhitespace).map(String.init)
         if words.first == "please" || words.first == "please," { words.removeFirst() }
         if words.last == "please" { words.removeLast() }
+        if words.starts(with: ["switch", "to"]) {
+            words.replaceSubrange(0..<2, with: ["focus"])
+        }
         guard let verb = words.first else { return nil }
+        let addressIndex = words.starts(with: ["go", "to"]) ? 2 : (["open", "visit"].contains(verb) ? 1 : 0)
+        if addressIndex > 0, words.indices.contains(addressIndex) {
+            var host = words[addressIndex]
+            if host.hasPrefix("https://") { host.removeFirst(8) }
+            if host.hasSuffix("/") { host.removeLast() }
+            if WebOrigin.url(host) != nil, !(verb == "open" && words.count == 2 && catalog.named(words[1]) != nil) {
+                let tail = words.dropFirst(addressIndex + 1)
+                let browser: InstalledTool?
+                if tail.isEmpty {
+                    let handlers = catalog.tools.filter { $0.actions.contains(.visit) }
+                    browser = handlers.first { $0.pid != nil && $0.metadata.split(separator: " ").first == "front" }
+                        ?? handlers.first { $0.defaults.contains(.search) }
+                } else if tail.first == "in" || tail.first == "using" {
+                    browser = catalog.named(tail.dropFirst().joined(separator: " "))
+                } else { return nil }
+                guard let browser, browser.actions.contains(.visit) else { return .clarify }
+                return .execute([WorkspaceStep(kind: .visit, tool: browser, query: host)])
+            }
+            if host.contains("://") || host.contains("@") || words[addressIndex].contains("://") {
+                return .clarify
+            }
+        }
         if ["open", "launch", "focus", "quit", "close", "hide"].contains(verb),
            ![["open", "new", "tab"], ["open", "a", "new", "tab"]].contains(words) {
             let target = words.dropFirst().joined(separator: " ")

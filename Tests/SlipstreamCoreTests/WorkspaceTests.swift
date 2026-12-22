@@ -41,6 +41,29 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(InstantCommand.plan("Reload", catalog: ToolCatalog([tool("x","Editor",[.open])])))
     }
 
+    func testDirectWebNavigationUsesOnlyRequestedHostAndBrowser() throws {
+        let other = tool("alt", "Other Browser", [.search, .visit])
+        let inventory = ToolCatalog([browser, other])
+        for (request, expected) in [("Open docs.swift.org", browser), ("Visit https://docs.swift.org/", browser),
+                                   ("Go to docs.swift.org in Other Browser.", other)] {
+            guard case .execute(let steps) = InstantCommand.plan(request, catalog: inventory) else {
+                return XCTFail("No navigation for " + request)
+            }
+            XCTAssertEqual(steps.map(\.tool), [expected])
+            XCTAssertEqual(steps.first?.searchURL?.absoluteString, "https://docs.swift.org/")
+            XCTAssertEqual(ActionGate.workspace(steps, inferred: false), .allow)
+        }
+        XCTAssertEqual(InstantCommand.plan("Switch to Chrome", catalog: inventory),
+                       .execute([WorkspaceStep(kind: .focus, tool: browser, query: "")]))
+        XCTAssertEqual(InstantCommand.plan("Go to example.org in Missing", catalog: inventory), .clarify)
+        for bad in ["javascript:alert(1)", "file:///tmp/a", "https://site.com", "test@host.org", "host.org:80",
+                    "bad..example", "127.0.0.1", "test.local", "host.org/path", "host.org?q=yes"] {
+            let step = WorkspaceStep(kind: .visit, tool: browser, query: bad)
+            XCTAssertNil(step.searchURL)
+            guard case .block = ActionGate.workspace([step], inferred: false) else { return XCTFail(bad) }
+        }
+    }
+
     @MainActor func testDockedSpeech() async throws {
         let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"command"}"#.utf8)

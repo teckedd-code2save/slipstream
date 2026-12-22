@@ -27,6 +27,8 @@ import FoundationNetworking
             app("Notes", actions: [.open,.interact])
         ])
         let cases: [(String, [String])] = [
+            ("Go to docs.swift.org in Chrome", ["visit Google Chrome"]),
+            ("Switch to Chrome", ["focus Google Chrome"]),
             ("Next tab", ["next tab Google Chrome"]),
             ("Scroll down", ["page down Google Chrome"]),
             ("Open Chrome", ["open Google Chrome","focus Google Chrome"]),

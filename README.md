@@ -80,6 +80,8 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | Request | Path |
 | --- | --- |
 | `I need to send a mail` | Request a blank draft in the default mail app. Nothing is sent. |
+| `Go to docs.swift.org in Chrome` | Open the named HTTPS site in a registered browser. |
+| `Next tab` or `Scroll down` | Navigate the focused browser. |
 | `Open Rider` | Launch JetBrains Rider if that short name identifies one installation. |
 | `Play me a Swift tutorial` | Look for a video through a registered browser and try to open a result. |
 | `Open Notes then open Rider` | Launch both apps in the order requested. |
@@ -92,7 +94,7 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `replace text in "Search" with "hello"` | Review the text replacement |
 | Ask about your front window | Opt-in screen context and local inference |
 
-The decision model classifies the goal before it can choose a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Exact commands such as “Open Chrome”, “Next tab” and “Scroll down” skip model inference. Browser shortcuts require app control and a focused browser. Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
+Direct website commands use the domain you said or typed. The decision model classifies other requests before choosing a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Exact commands such as “Open Chrome”, “Next tab” and “Scroll down” skip model inference. Browser shortcuts require app control and a focused browser. Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
 
 ### Voice and window controls
 

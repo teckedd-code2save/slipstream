@@ -13,7 +13,7 @@ public struct WorkspaceStep: Equatable, Sendable {
     public let query: String
     public var app: String { tool.name }
     public var summary: String {
-        if kind == .visit { return "Open YouTube in " + app }
+        if kind == .visit { return "Open " + (query.isEmpty ? "YouTube" : query) + " in " + app }
         if kind == .play { return "Find a video in " + app + (query.isEmpty ? "" : " · " + query) }
         if kind == .compose { return "Open a blank draft in \(app)" }
         if kind == .interact { return "Open \(app) and inspect its controls" }
@@ -21,7 +21,7 @@ public struct WorkspaceStep: Equatable, Sendable {
         return "\(kind.rawValue.capitalized) \(app)"
     }
     public var searchURL: URL? {
-        if kind == .visit { return VideoDestination.home }
+        if kind == .visit { return query.isEmpty ? VideoDestination.home : WebOrigin.url(query) }
         if kind == .play { return VideoDestination.results(query) }
         guard kind == .search, !query.isEmpty else { return nil }
         var url = URLComponents(string: "https://www.google.com/search")
@@ -29,6 +29,22 @@ public struct WorkspaceStep: Equatable, Sendable {
         let encoded = url?.percentEncodedQuery
         url?.percentEncodedQuery = encoded?.replacingOccurrences(of: "+", with: "%2B")
         return url?.url
+    }
+}
+
+/// A directly requested site. Only HTTPS origins, no model-generated host,
+/// credentials, paths, query parameters, IP literals or alternate schemes.
+enum WebOrigin {
+    static func url(_ host: String) -> URL? {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard host.utf8.count <= 253, labels.count > 1, let suffix = labels.last,
+              suffix.count >= 2, suffix.allSatisfy({ $0.isASCII && $0.isLetter }),
+              !["local", "localhost", "internal"].contains(suffix.lowercased()),
+              labels.allSatisfy({ label in
+                  (1...63).contains(label.count) && label.first != "-" && label.last != "-" &&
+                  label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+              }) else { return nil }
+        return URL(string: "https://" + host + "/")
     }
 }
 
@@ -105,6 +121,10 @@ public enum ActionGate {
         for step in steps {
             guard step.tool.actions.contains(step.kind), !step.app.isEmpty else {
                 return .block("Unavailable app action.")
+            }
+            if step.kind == .visit {
+                guard step.searchURL != nil else { return .block("Invalid website address.") }
+                continue
             }
             if step.kind == .play && step.query.isEmpty { continue }
             if step.kind == .search || step.kind == .play {
