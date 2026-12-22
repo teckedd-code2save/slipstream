@@ -135,7 +135,6 @@ struct SetupView: View {
             Divider()
             modelRow("photo","Vision",state.profile.vision ? "Shared multimodal model" : "Apple Vision OCR","Included")
             Divider()
-            modelRow("speaker.wave.2","Speech synthesis","macOS voices","Built in")
         }
     }
     func modelRow(_ icon:String,_ role:String,_ model:String,_ size:String) -> some View {

@@ -103,8 +103,6 @@ struct SettingsView: View {
             GlassGroup {
                 LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
                 Text("With microphone access, Slipstream listens locally in the menu bar. Say “Hey Slippy” to open the bubble.").font(.caption).foregroundStyle(.secondary)
-                Divider()
-                LineRow(title:"Spoken responses") { Toggle("Spoken responses",isOn:$state.speak).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
                     Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)

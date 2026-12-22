@@ -92,49 +92,6 @@ public struct DecisionRequest: Sendable {
     func decide(_ request: DecisionRequest) async throws -> Proposal
 }
 
-/// Exact, narrow commands work without inference or a downloaded model.
-public enum NativeCommand: Equatable, Sendable {
-    case openApplication(String)
-    case press(String)
-    case replaceText(label: String, text: String)
-    public static func parse(_ input: String) -> Self? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        let appCommand = lower.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-        let apps = ["safari": "com.apple.Safari", "finder": "com.apple.finder",
-                    "calculator": "com.apple.calculator", "textedit": "com.apple.TextEdit",
-                    "notes": "com.apple.Notes", "calendar": "com.apple.iCal",
-                    "mail": "com.apple.mail", "messages": "com.apple.MobileSMS", "maps": "com.apple.Maps",
-                    "photos": "com.apple.Photos", "reminders": "com.apple.reminders", "music": "com.apple.Music",
-                    "contacts": "com.apple.AddressBook", "preview": "com.apple.Preview", "system settings": "com.apple.systempreferences"]
-        if appCommand.hasPrefix("open "), let app = apps[String(appCommand.dropFirst(5))] { return .openApplication(app) }
-        if lower.hasPrefix("press "), let label = quoted(String(trimmed.dropFirst(6))) { return .press(label) }
-        if lower.hasPrefix("replace text in "), let range = trimmed.range(of: " with ", options: [.caseInsensitive]),
-           range.lowerBound >= trimmed.index(trimmed.startIndex, offsetBy: 16),
-           let label = quoted(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 16)..<range.lowerBound])),
-           let value = quoted(String(trimmed[range.upperBound...])), value.utf8.count <= 4000 {
-            return .replaceText(label: label, text: value)
-        }
-        return nil
-    }
-    private static func quoted(_ value: String) -> String? {
-        guard value.count >= 3, value.first == "\"", value.last == "\"" else { return nil }
-        let body = String(value.dropFirst().dropLast())
-        guard !body.contains("\""), !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return body
-    }
-    public func proposal(candidates: [DecisionCandidate]) -> Proposal? {
-        let label: String, kind: ActionKind, text: String
-        switch self {
-        case .openApplication: return nil
-        case .press(let name): label = name; kind = .press; text = "Explicit native command"
-        case .replaceText(let name, let value): label = name; kind = .setText; text = value
-        }
-        let matches = candidates.filter { $0.kind == kind && $0.label.caseInsensitiveCompare(label) == .orderedSame }
-        guard matches.count == 1 else { return nil }
-        return Proposal(action: kind, target: matches[0].id, text: text)
-    }
-}
 public enum ActionEvidence: Equatable, Sendable {
     case verifiedText, observedChange, unverified
     public var permitsContinuation: Bool { self != .unverified }

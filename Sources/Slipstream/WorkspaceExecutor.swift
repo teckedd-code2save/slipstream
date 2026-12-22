@@ -2,54 +2,91 @@ import AppKit
 import SlipstreamCore
 
 @MainActor enum WorkspaceExecutor {
-    private static let aliases = [
-        "chrome":"com.google.Chrome", "google chrome":"com.google.Chrome", "firefox":"org.mozilla.firefox",
-        "safari":"com.apple.Safari", "brave":"com.brave.Browser", "brave browser":"com.brave.Browser",
-        "edge":"com.microsoft.edgemac", "microsoft edge":"com.microsoft.edgemac", "arc":"company.thebrowser.Browser",
-        "vs code":"com.microsoft.VSCode", "vscode":"com.microsoft.VSCode", "visual studio code":"com.microsoft.VSCode",
-        "rider":"com.jetbrains.rider", "jetbrains rider":"com.jetbrains.rider", "intellij":"com.jetbrains.intellij",
-        "intellij idea":"com.jetbrains.intellij", "xcode":"com.apple.dt.Xcode", "cursor":"com.todesktop.230313mzl4w4u92"
-    ]
     private static let workspace = NSWorkspace.shared
-    private static func resolve(_ step: WorkspaceStep) throws -> URL {
-        if step.kind == .prepare, let goal = ToolIntent(rawValue:step.app) {
-            if goal == .composeEmail, let url = goal.destination, let handler = workspace.urlForApplication(toOpen:url) { return handler }
-            return try resolve(.init(.open, app:goal == .composeEmail ? "Mail" : goal.application))
+    private static let web = URL(string: "https://example.org/")!
+    private static let draft = URL(string: "mailto:")!
+
+    static func discover() async throws -> ToolCatalog {
+        let running = workspace.runningApplications.filter { !$0.isTerminated && $0.activationPolicy == .regular }
+        let processes = running.compactMap { app -> (URL, Int32)? in
+            guard let url = app.bundleURL else { return nil }
+            return (url.resolvingSymlinksInPath(), app.processIdentifier)
         }
-        let name = step.app.lowercased()
-        let web = URL(string: "https://www.google.com/")!
-        let url: URL?
-        if ["browser","my browser","a browser","the browser","default browser"].contains(name) {
-            url = workspace.urlForApplication(toOpen: web)
-        } else if let id = aliases[name], let found = workspace.urlForApplication(withBundleIdentifier: id) {
-            url = found
-        } else if case .openApplication(let id)? = NativeCommand.parse("open " + name) {
-            url = workspace.urlForApplication(withBundleIdentifier: id)
-        } else {
+        let browser = workspace.urlForApplication(toOpen: web)?.resolvingSymlinksInPath()
+        let mail = workspace.urlForApplication(toOpen: draft)?.resolvingSymlinksInPath()
+        let browsers = Set(workspace.urlsForApplications(toOpen: web).map { $0.resolvingSymlinksInPath() })
+        let mailers = Set(workspace.urlsForApplications(toOpen: draft).map { $0.resolvingSymlinksInPath() })
+        let front = workspace.frontmostApplication?.processIdentifier
+        let ownID = Bundle.main.bundleIdentifier
+        let result = await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
-            let roots = ["/Applications","/Applications/Utilities","/System/Applications","/System/Applications/Utilities",
-                         fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
-            let urls = roots.flatMap { path in
-                (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            var locations = browsers.union(mailers).union(processes.map { $0.0 })
+            let roots = fm.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask, .systemDomainMask])
+                + [URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: "/System/Library/CoreServices")]
+            for root in Set(roots) {
+                guard let files = fm.enumerator(at: root, includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+                for case let url as URL in files where url.pathExtension.lowercased() == "app" {
+                    locations.insert(url.resolvingSymlinksInPath())
+                }
             }
-            var matches = Set(urls.filter {
-                $0.pathExtension == "app" && $0.deletingPathExtension().lastPathComponent.lowercased() == name
-            }.map { $0.resolvingSymlinksInPath() })
-            for app in workspace.runningApplications where app.activationPolicy == .regular && app.localizedName?.lowercased() == name {
-                if let path = app.bundleURL { matches.insert(path.resolvingSymlinksInPath()) }
+            var tools: [InstalledTool] = []
+            for url in locations.sorted(by: { $0.path < $1.path }) {
+                guard url.isFileURL, url.pathExtension.lowercased() == "app",
+                      let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier,
+                      identifier != ownID, let info = bundle.infoDictionary,
+                      info["CFBundlePackageType"] as? String == "APPL",
+                      info["LSBackgroundOnly"] as? Bool != true, info["LSUIElement"] as? Bool != true,
+                      let binary = bundle.executableURL, fm.isExecutableFile(atPath: binary.path) else { continue }
+                let label = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                    ?? url.deletingPathExtension().lastPathComponent
+                let name = String(label.prefix(90))
+                guard !name.isEmpty, name.rangeOfCharacter(from: .controlCharacters) == nil else { continue }
+                let instances = processes.filter { $0.0 == url }
+                let pid = instances.count == 1 ? instances.first?.1 : nil
+                var actions: [WorkspaceStep.Kind] = [.open, .interact]
+                var defaults: [WorkspaceStep.Kind] = []
+                if pid != nil {
+                    actions += [.focus, .hide]
+                    if identifier != "com.apple.finder" { actions.append(.quit) }
+                }
+                if browsers.contains(url) { actions.append(.search) }
+                if mailers.contains(url) { actions.append(.compose) }
+                if url == browser { defaults.append(.search) }
+                if url == mail { defaults.append(.compose) }
+                let category = (info["LSApplicationCategoryType"] as? String ?? "")
+                    .replacingOccurrences(of: "public.app-category.", with: "")
+                let docs = info["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
+                let schemes = info["CFBundleURLTypes"] as? [[String: Any]] ?? []
+                let types = docs.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+                let formats = docs.flatMap { $0["CFBundleTypeExtensions"] as? [String] ?? [] }
+                let links = schemes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+                let state = pid != nil && pid == front ? "front" : pid == nil ? "" : "running"
+                var hints = [state, category]
+                hints.append(contentsOf: links.prefix(5))
+                hints.append(contentsOf: formats.prefix(10))
+                hints.append(contentsOf: types.prefix(10))
+                let metadata = hints.joined(separator: " ")
+                tools.append(InstalledTool(id: "t\(tools.count)", name: name, bundleID: identifier,
+                    location: url, pid: pid, metadata: metadata, actions: actions, defaults: defaults))
             }
-            guard matches.count < 2 else { throw RuntimeError.message("Multiple apps match \(step.app). Choose a more specific name.") }
-            url = matches.first
+            return ToolCatalog(tools)
+        }.value
+        try Task.checkCancellation()
+        return result
+    }
+
+    private static func resolve(_ step: WorkspaceStep) throws -> URL {
+        let tool = step.tool, url = tool.location
+        guard url.resolvingSymlinksInPath() == url, let bundle = Bundle(url: url),
+              bundle.bundleIdentifier == tool.bundleID, tool.bundleID != Bundle.main.bundleIdentifier,
+              let exe = bundle.executableURL, FileManager.default.isExecutableFile(atPath: exe.path) else {
+            throw RuntimeError.message("The selected app changed. Ask again.")
         }
-        guard let url, url.pathExtension == "app", let bundle = Bundle(url: url),
-              let id = bundle.bundleIdentifier, id != Bundle.main.bundleIdentifier,
-              bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL" else {
-            throw RuntimeError.message("Could not find an installed application named \(step.app).")
-        }
-        if step.kind == .search {
-            let handlers = workspace.urlsForApplications(toOpen: web)
-            guard handlers.contains(where: { $0.standardizedFileURL == url.standardizedFileURL }) else {
-                throw RuntimeError.message("\(step.app) is not registered to open web pages.")
+        if step.kind == .search || step.kind == .compose {
+            let resource = step.kind == .search ? web : draft
+            guard workspace.urlsForApplications(toOpen: resource).contains(where: { $0.resolvingSymlinksInPath() == url }) else {
+                throw RuntimeError.message("The selected app no longer handles this request.")
             }
         }
         return url
@@ -70,24 +107,18 @@ import SlipstreamCore
         var results: [String] = []
         for (step, url) in zip(steps, urls) {
             try Task.checkCancellation()
+            _ = try resolve(step)
             progress(step.summary)
             let name = url.deletingPathExtension().lastPathComponent
             do {
                 switch step.kind {
-                case .prepare, .search, .open:
+                case .compose, .search, .open, .interact:
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
-                    if step.kind == .prepare, let goal = ToolIntent(rawValue:step.app), let link = goal.destination {
+                    if let link = step.kind == .compose ? draft : step.searchURL {
                         let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
-                        guard !app.isTerminated else { throw RuntimeError.message("The selected tool exited.") }
-                        results.append([ToolIntent.composeEmail, .appleMailDraft, .outlookDraft, .gmailDraft].contains(goal) ? "Requested a new draft in \(name). Nothing sent." : "Opened \(goal.rawValue) settings.")
-                    } else if let search = step.searchURL {
-                        let app = try await workspace.open([search], withApplicationAt: url, configuration: config)
-                        guard !app.isTerminated else { throw RuntimeError.message("The browser exited.") }
-                        results.append("Sent the search to \(name).")
-                    } else if url.lastPathComponent == "Finder.app" {
-                        guard workspace.open(FileManager.default.homeDirectoryForCurrentUser) else { throw RuntimeError.message("Finder could not open your home folder.") }
-                        results.append("Opened Finder.")
+                        guard !app.isTerminated else { throw RuntimeError.message("The selected app exited.") }
+                        results.append(step.kind == .compose ? "Requested a blank draft in \(name). Nothing sent." : "Sent the search to \(name).")
                     } else {
                         let app = try await workspace.openApplication(at: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("\(name) exited.") }
@@ -97,7 +128,7 @@ import SlipstreamCore
                     let running = workspace.runningApplications.filter {
                         $0.bundleURL?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() && !$0.isTerminated && $0.activationPolicy == .regular
                     }
-                    guard running.count == 1, let app = running.first else { throw RuntimeError.message("Expected one running instance of \(name).") }
+                    guard running.count == 1, let app = running.first, app.processIdentifier == step.tool.pid else { throw RuntimeError.message("Expected one running instance of \(name).") }
                     switch step.kind {
                     case .focus:
                         guard app.isActive || app.activate(options: []) else { throw RuntimeError.message("Could not activate \(name).") }

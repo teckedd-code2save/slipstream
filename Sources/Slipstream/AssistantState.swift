@@ -39,7 +39,6 @@ import SlipstreamCore
         }
     }
     @Published var appearance: String { didSet { UserDefaults.standard.set(appearance, forKey: "appearance"); applyAppearance() } }
-    @Published var speak: Bool { didSet { UserDefaults.standard.set(speak, forKey: "speak") } }
     @Published var shortcut: String { didSet { UserDefaults.standard.set(shortcut, forKey: "shortcut") } }
     @Published var useMicrophone: Bool { didSet { UserDefaults.standard.set(useMicrophone, forKey: "useMicrophone") } }
     @Published var useScreen: Bool { didSet { UserDefaults.standard.set(useScreen, forKey: "useScreen") } }
@@ -69,7 +68,6 @@ import SlipstreamCore
     @Published var routingStatus = ""
     private var windowFeed: Task<Void, Never>?
     private var inferredSteps = false
-    private var nativeOnly = false
     private var controlAccess = false
 
     private func stopWindowFeed() {
@@ -114,13 +112,11 @@ import SlipstreamCore
     private var listeningID = UUID()
     private var memory = ConversationMemory()
     func clearConversation() { cancel(); memory.clear(); prompt = ""; response = ""; activeTranscript = "" }
-    private let speech = AVSpeechSynthesizer()
     init() {
         let h = MacHardware(), defaults = UserDefaults.standard
         profile = ModelProfile.all.first { $0.id == defaults.string(forKey: "profile") } ??
             ModelProfile.recommended(ramGB: h.ram, freeGB: h.disk, appleSilicon: h.silicon) ?? .essential
         appearance = defaults.string(forKey: "appearance") ?? "System"
-        speak = defaults.object(forKey:"speak") as? Bool ?? false
         shortcut = defaults.string(forKey:"shortcut") ?? "Option + Space"
         useMicrophone = defaults.object(forKey:"useMicrophone") as? Bool ?? true
         useScreen = defaults.object(forKey:"useScreen") as? Bool ?? true
@@ -173,7 +169,7 @@ import SlipstreamCore
                         try await runtime.pull(.router) { [weak self] s, p in self?.installStatus = "Fast decisions · " + s; self?.progress = p }
                     } catch {
                         try Task.checkCancellation()
-                        routerWarning = " · Decision download unavailable, using rules"
+                        routerWarning = " · Decision download unavailable, using selected model"
                     }
                 }
                 try Task.checkCancellation()
@@ -243,7 +239,7 @@ import SlipstreamCore
                             return self.listeningID == id && self.activeListening && self.useMicrophone && Access.microphone.granted
                         }, paused: { [weak self] in
                             guard let self else { return true }
-                            return self.installing || self.speech.isSpeaking
+                            return self.installing
                         }, level: { [weak self] value in
                             guard let self, self.listeningID == id else { return }
                             if abs(self.inputLevel - value) > 0.01 { self.inputLevel = value }
@@ -322,75 +318,64 @@ import SlipstreamCore
     func submit() {
         let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, work == nil, pending == nil, pendingSteps.isEmpty, phase == "idle" else { return }
-        let handoff = ControlHandoff.parse(input)
-        let direct = WorkspacePlan.parse(input)
-        let native = NativeCommand.parse(input)
-        guard direct != nil || native != nil || (ready && !installing) else { onShowSetup?(); return }
-        speech.stopSpeaking(at: .immediate)
-        let token = UUID(); generation = token; phase = "thinking"; response = ""; prompt = ""
-        execution = ExecutionSession(objective: input, maximumSteps: native == nil ? .max : 1)
+        guard ready, !installing else { onShowSetup?(); return }
+        let token = UUID()
+        generation = token
+        phase = "thinking"
+        response = ""
+        prompt = ""
+        execution = ExecutionSession(objective: input)
         taskPID = lastPID
-        nativeOnly = native != nil
-        controlAccess = native != nil
+        controlAccess = false
         work = Task {
             defer { finishWork(token) }
             do {
+                routingStatus = "Understanding your request"
+                let model = profile.model
+                let decision: IntentDecision
+                if installedModels.contains(ModelProfile.router.model),
+                   let fast = try? await runtime.route(input, model: ModelProfile.router.model) {
+                    decision = fast
+                } else {
+                    try Task.checkCancellation()
+                    decision = try await runtime.route(input, model: model)
+                }
                 try Task.checkCancellation()
-                if let handoff {
-                    guard includeScreen, useAccessibility, Access.accessibility.granted else {
-                        throw RuntimeError.message("Attach the window and grant Accessibility before combining app and control actions.")
-                    }
-                    try await runWorkspace(handoff.steps, inferred: false, approved: false, token: token, handoff: handoff)
-                    return
-                }
-                if let direct {
-                    try await runWorkspace(direct, inferred: false, approved: false, token: token)
-                    return
-                }
-                if native == nil {
-                    routingStatus = "Choosing action"
-                    let prediction = hardware.ram >= 16 && installedModels.contains(ModelProfile.router.model) ? (try? await runtime.route(input)) : nil
+                guard generation == token else { return }
+                if decision.route == .workspace {
+                    routingStatus = "Finding installed apps"
+                    let catalog = try await WorkspaceExecutor.discover()
+                    guard generation == token else { return }
+                    routingStatus = "Planning actions"
+                    let steps = try await runtime.plan(input, goal: decision.goal, catalog: catalog, model: model)
                     try Task.checkCancellation()
                     guard generation == token else { return }
-                    if let prediction, ToolIntent.isGoal(input), let tool = ToolIntent(rawValue: prediction) {
-                        try await runWorkspace([tool.step], inferred: false, approved: false, token: token)
-                        return
+                    guard !steps.isEmpty else {
+                        throw RuntimeError.message("I couldn’t match that task to an installed app. Which app should I use?")
                     }
-                    let route = IntentRoute.resolve(input, prediction: prediction.flatMap { IntentRoute(rawValue: $0) })
-                    try Task.checkCancellation()
-                    guard generation == token else { return }
-                    controlAccess = route == .controls
-                    if route == .workspace {
-                        routingStatus = "Planning desktop steps"
-                        let steps = (try? await runtime.plan(input, model: profile.model)) ?? []
-                        try Task.checkCancellation()
-                        guard generation == token else { return }
-                        if !steps.isEmpty {
-                            try await runWorkspace(steps, inferred: true, approved: false, token: token)
-                            return
-                        }
-                    }
-                    routingStatus = route == .controls ? "Checking controls" : "Thinking"
+                    let review = ActionGate.needsReview(steps, request: input)
+                    try await runWorkspace(steps, inferred: review, approved: false, token: token)
+                    return
                 }
-                if native != nil && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
-                    throw RuntimeError.message("Enable front-window context and Accessibility to use this command.")
-                }
-                try await proposeNext(token: token, native: native)
-            } catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+                controlAccess = decision.route == .controls
+                routingStatus = controlAccess ? "Checking controls" : "Thinking"
+                try await proposeNext(token: token)
+            } catch {
+                if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil }
+            }
         }
     }
-    private func runWorkspace(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool, token: UUID, handoff: ControlHandoff? = nil) async throws {
+    private func runWorkspace(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool, token: UUID) async throws {
         try Task.checkCancellation()
         guard generation == token, let task = execution else { return }
+        if steps.last?.kind == .interact && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
+            throw RuntimeError.message("Enable window context and Accessibility to work inside the selected app.")
+        }
         switch ActionGate.workspace(steps, inferred: inferred) {
         case .block(let reason): throw RuntimeError.message(reason)
         case .confirm where !approved:
             inferredSteps = inferred; pendingSteps = steps; phase = "approval"
             onShowBubble?()
-            if activeListening {
-                let details = steps.map(\.summary).joined(separator: ". ")
-                speech.speak(AVSpeechUtterance(string: details + ". Say confirm or cancel."))
-            }
             return
         default: break
         }
@@ -401,7 +386,7 @@ import SlipstreamCore
         }
         try Task.checkCancellation()
         guard generation == token else { return }
-        if let handoff {
+        if steps.last?.kind == .interact {
             routingStatus = "Waiting for the target window"
             for _ in 0..<30 {
                 try Task.checkCancellation()
@@ -413,12 +398,9 @@ import SlipstreamCore
                     liveScreen.stop()
                     runningWorkspace = false
                     controlAccess = true
-                    let exact = NativeCommand.parse(handoff.objective)
-                    nativeOnly = exact != nil
-                    execution = ExecutionSession(objective: handoff.objective)
                     response = result.summary
                     routingStatus = "Checking the new window"
-                    try await proposeNext(token: token, native: exact)
+                    try await proposeNext(token: token)
                     return
                 }
                 try await Task.sleep(nanoseconds: 100_000_000)
@@ -426,13 +408,12 @@ import SlipstreamCore
             throw RuntimeError.message(result.summary + " The target window did not gain focus. No control was used.")
         }
         response = result.summary; memory.record(question: task.objective, answer: result.summary)
-        if activeListening || speak { speech.speak(AVSpeechUtterance(string: result.summary)) }
         execution = nil
     }
     private func finishWork(_ token: UUID) {
         if generation == token { work = nil; routingStatus = ""; if phase != "approval" { phase = "idle"; if windowFeed == nil { liveScreen.stop() } } }
     }
-    private func proposeNext(token: UUID, native: NativeCommand? = nil) async throws {
+    private func proposeNext(token: UUID) async throws {
         guard let task = execution else { return }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
         let hasAccess = includeScreen && ((useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted))
@@ -445,13 +426,13 @@ import SlipstreamCore
         if hasAccess, let pid = taskPID {
             guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
             let title = useAccessibility && Access.accessibility.granted ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
-            if windowFeed != nil && useScreen && native == nil {
+            if windowFeed != nil && useScreen {
                 await liveScreen.start(pid: pid, title: title, vision: profile.vision)
             }
             try Task.checkCancellation()
             guard generation == token else { return }
-            ctx = try await Desktop.collect(pid: pid, withVision: native == nil && profile.vision, includeScreen: true,
-                                              allowScreen: native == nil && useScreen, allowAX: useAccessibility,
+            ctx = try await Desktop.collect(pid: pid, withVision: profile.vision, includeScreen: true,
+                                              allowScreen: useScreen, allowAX: useAccessibility,
                                               liveObservation: liveScreen.observation(pid: pid, title: title))
         }
         try Task.checkCancellation()
@@ -460,26 +441,14 @@ import SlipstreamCore
         }
         let visibleContext = controlAccess ? ctx.text : ctx.text.components(separatedBy: "\n").filter { !$0.hasPrefix("Target ") }.joined(separator: "\n")
         let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess)
-        let proposed: Proposal
-        if let native {
-            guard let exact = native.proposal(candidates: ctx.candidates) else {
-                throw RuntimeError.message("No unique enabled control matches that exact label. Nothing was executed.")
-            }
-            proposed = exact
-        } else if task.history.isEmpty, let exact = try ControlResolver.match(task.objective, candidates: request.candidates) {
-            proposed = exact
-            nativeOnly = true
-        } else {
-            let provider: any DecisionProvider = OllamaDecisionProvider(runtime: runtime, model: profile.model)
-            proposed = try await provider.decide(request)
-        }
+        let provider: any DecisionProvider = OllamaDecisionProvider(runtime: runtime, model: profile.model)
+        let proposed = try await provider.decide(request)
         try Task.checkCancellation(); guard generation == token else { return }
         guard request.validated(proposed) else { throw RuntimeError.message("The local decision was invalid. Nothing further was executed.") }
         if proposed.action == .answer {
             let evidence = task.history.isEmpty ? "" : "Observed steps:\n" + task.history.joined(separator: "\n") + "\n\n"
             response = evidence + proposed.text
             memory.record(question: task.objective, answer: proposed.text)
-            if speak || activeListening { speech.speak(AVSpeechUtterance(string: proposed.text)) }
             execution = nil
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
             guard task.canPropose(proposed, label: target.label, scene: ctx.text.components(separatedBy: "\nOCR:").first ?? ctx.text) else { throw RuntimeError.message("Stopped because the same action returned to the same screen.") }
@@ -496,7 +465,6 @@ import SlipstreamCore
             }
             pending = proposed; pendingTarget = target; phase = "approval"; onShowBubble?()
             watchTarget(target, token: token)
-            if activeListening { speech.speak(AVSpeechUtterance(string: "Ready to \(proposed.action == .press ? "press" : "edit") \(target.label). Say confirm or cancel.")) }
         }
     }
     private func watchTarget(_ target: DesktopTarget, token: UUID) {
@@ -559,7 +527,7 @@ import SlipstreamCore
         response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
             evidence == .observedChange ? "Pressed \(target.label). Window changed; task outcome not independently verified." :
             "macOS accepted the press on \(target.label), but no change was observed. Stopped."
-        if !nativeOnly && evidence.permitsContinuation && execution?.canContinue == true {
+        if evidence.permitsContinuation && execution?.canContinue == true {
             liveScreen.stop() // A pre-action frame cannot verify a new step.
             try await proposeNext(token: token)
         } else {
@@ -568,7 +536,7 @@ import SlipstreamCore
     }
     func cancel() {
         generation = UUID(); controlAccess = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
-        speech.stopSpeaking(at: .immediate); pending = nil; pendingTarget = nil; phase = "idle"
+        pending = nil; pendingTarget = nil; phase = "idle"
     }
     func close() { stopActiveListening(); cancel(); memory.clear(); installTask?.cancel(); runtime.stop() }
 }

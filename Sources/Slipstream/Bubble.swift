@@ -5,21 +5,29 @@ private struct VoiceWave: View {
     let level: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var history = Array(repeating: 0.0, count: 6)
+    private func bar(_ index: Int) -> some View {
+        let distance: Int = Swift.abs(index - 5)
+        let amplitude: Double = reduceMotion ? 0.0 : history[distance]
+        let height: CGFloat = 3.0 + CGFloat(amplitude) * CGFloat(23 - distance * 3)
+        let tint: Color = lavender.opacity(1.0 - Double(distance) * 0.1)
+        return Capsule().fill(tint).frame(width: 3, height: height)
+    }
+
+    private func update(_ sample: Double) {
+        var next = history
+        next.removeLast()
+        next.insert(sample, at: 0)
+        if sample < 0.02 { next = Array(repeating: 0.0, count: 6) }
+        history = next
+    }
+
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(0..<11, id: \.self) { index in
-                let distance = abs(index - 5)
-                let amplitude = reduceMotion ? 0 : history[distance]
-                Capsule().fill(lavender.opacity(1 - Double(distance) * 0.1))
-                    .frame(width: 3, height: CGFloat(3 + amplitude * Double(23 - distance * 3)))
-            }
+            ForEach(0..<11, id: \.self) { index in bar(index) }
         }
         .frame(height: 28)
-        .onChange(of: level) { _, sample in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.09)) {
-                history = sample < 0.02 ? Array(repeating: 0, count: 6) : [sample] + Array(history.dropLast())
-            }
-        }
+        .animation(reduceMotion ? nil : Animation.easeOut(duration: 0.09), value: history)
+        .onChange(of: level) { _, sample in update(sample) }
         .accessibilityHidden(true)
     }
 }

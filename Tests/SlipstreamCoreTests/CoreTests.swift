@@ -24,18 +24,6 @@ final class CoreTests: XCTestCase {
 }
 
 extension CoreTests {
-    func testNativeCommandsAreNarrowAndUnambiguous() {
-        XCTAssertEqual(NativeCommand.parse("Open Safari"), .openApplication("com.apple.Safari"))
-        XCTAssertNil(NativeCommand.parse("open Safari and do something"))
-        XCTAssertNil(NativeCommand.parse("open Terminal"))
-        XCTAssertEqual(NativeCommand.parse("replace text in \"Search\" with \"hello\""), .replaceText(label: "Search", text: "hello"))
-        let command = NativeCommand.parse("press \"Search\"")!
-        let a = DecisionCandidate(id: 1, kind: .press, label: "Search")
-        let b = DecisionCandidate(id: 2, kind: .press, label: "Search")
-        XCTAssertEqual(command.proposal(candidates: [a])?.target, 1)
-        XCTAssertNil(command.proposal(candidates: [a,b]))
-        XCTAssertNil(command.proposal(candidates: [.init(id: 1, kind: .setText, label: "Search")]))
-    }
     func testExecutionBoundsAndEvidence() {
         var task = ExecutionSession(objective: "two steps", maximumSteps: 2)
         let a = Proposal(action: .press, target: 1, text: "reason")
@@ -65,7 +53,6 @@ extension CoreTests {
         XCTAssertNil(VoiceActivation.command(from: "I heard Slipstream can open Safari"))
         XCTAssertNil(VoiceActivation.command(from: "Slipstreaming open Safari"))
         XCTAssertNil(VoiceActivation.command(from: "Slipstream"))
-        XCTAssertEqual(NativeCommand.parse("Open Safari."), .openApplication("com.apple.Safari"))
     }
     func testConversationMemoryIsBoundedAndClearable() {
         var memory = ConversationMemory()
