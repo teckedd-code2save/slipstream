@@ -11,7 +11,7 @@
 <key>CFBundleIconFile</key><string>Slipstream</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Slipstream listens only during a listening session you explicitly start, for local transcription and hands-free requests. You can stop the session from the menu bar.</string>
+<key>NSMicrophoneUsageDescription</key><string>Slipstream listens locally for “Hey Slippy” on launch and transcribes spoken requests. Turn listening off in the menu bar or Voice settings.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Slipstream uses on-device speech recognition for live transcripts where supported. Audio is never sent to a speech service.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

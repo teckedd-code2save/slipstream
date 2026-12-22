@@ -175,8 +175,10 @@ public enum VoiceActivation {
         var i = words[0].lowercased() == "hey" ? 1 : 0
         guard i < words.count else { return nil }
         let name = words[i].lowercased()
-        if name == "slip" && i + 1 < words.count && words[i + 1].lowercased() == "stream" {
+        if name == "slip" && i + 1 < words.count && ["stream", "pee", "p", "py"].contains(words[i + 1].lowercased()) {
             i += 1
+        } else if i == 1 && ["sleepy", "slipi"].contains(name) {
+            // Common recognition variants require an explicit greeting.
         } else if !["slipstream", "slippy", "slippie", "slipy"].contains(name) {
             return nil
         }

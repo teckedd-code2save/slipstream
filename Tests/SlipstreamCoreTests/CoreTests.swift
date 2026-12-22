@@ -111,6 +111,10 @@ extension CoreTests {
         XCTAssertNil(VoiceActivation.command(from: "Not now Slippy"))
         XCTAssertNil(VoiceActivation.command(from: "Slippystone open Chrome"))
         XCTAssertFalse(VoiceActivation.isWakeWord("Hey"))
+        XCTAssertEqual(VoiceActivation.command(from: "Hey, Slip Pee, open Calendar!"), "open Calendar")
+        XCTAssertTrue(VoiceActivation.isWakeWord("Hey Sleepy"))
+        XCTAssertNil(VoiceActivation.command(from: "Sleepy people"))
+        XCTAssertNil(VoiceActivation.command(from: "Slipping through"))
     }
 }
 

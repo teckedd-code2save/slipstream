@@ -13,7 +13,7 @@ import SlipstreamCore
     private(set) var final = false
     private(set) var failed = false
 
-    func start(onPartial: @escaping (String) -> Void) async throws -> Bool {
+    func start(meter: InputMeter, onPartial: @escaping (String) -> Void) async throws -> Bool {
         guard let recognizer = SFSpeechRecognizer(), recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return false }
         let authorization: SFSpeechRecognizerAuthorizationStatus
         if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
@@ -33,7 +33,10 @@ import SlipstreamCore
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { stop(); return false }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { audio, _ in buffer.append(audio) }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { audio, _ in
+            meter.measure(audio)
+            buffer.append(audio)
+        }
         tapped = true
         task = recognizer.recognitionTask(with: buffer) { [weak self] result, error in
             let partial = result?.bestTranscription.formattedString

@@ -2,10 +2,27 @@ import Foundation
 import AVFoundation
 import SlipstreamCore
 
-/// Explicit, local-only, cancellable voice session. Native Speech supplies
+/// Compute on the tap thread, publish only at UI cadence.
+final class InputMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var level = 0.0
+    func measure(_ buffer: AVAudioPCMBuffer) {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        var power: Float = 0
+        for i in 0..<Int(buffer.frameLength) { power += samples[i] * samples[i] }
+        let rms = sqrt(Double(power) / Double(buffer.frameLength))
+        lock.withLock { level = max(level, min(1, log10(1 + rms * 400) / 1.45)) }
+    }
+    func read() -> Double {
+        lock.withLock { let value = level; level *= 0.55; return value }
+    }
+}
+
+/// Local-only, cancellable voice session. Native Speech supplies
 /// partial hypotheses. Whisper revises overlapping windows on a resident worker.
 @MainActor final class ActiveSpeechSession {
     private let live = LiveSpeech()
+    private let meter = InputMeter()
     private let engine = AVAudioEngine()
     private var process: Process?
     private var tapped = false
@@ -18,9 +35,15 @@ import SlipstreamCore
     }
 
     func run(runtime: LocalRuntime, allowed: @escaping () -> Bool,
-             paused: @escaping () -> Bool, status: @escaping (String) -> Void,
+             paused: @escaping () -> Bool, level: @escaping (Double) -> Void, status: @escaping (String) -> Void,
              partial: @escaping (String) -> Void, utterance: @escaping (String) -> Void) async throws {
-        defer { stop() }
+        let metering = Task { @MainActor in
+            while !Task.isCancelled && allowed() {
+                level(paused() ? 0 : meter.read())
+                try await Task.sleep(nanoseconds: 60_000_000)
+            }
+        }
+        defer { metering.cancel(); level(0); stop() }
         var useWhisper = runtime.whisperReady && !UserDefaults.standard.bool(forKey:"preferAppleSpeech")
         while !Task.isCancelled && allowed() {
             if paused() {
@@ -29,7 +52,7 @@ import SlipstreamCore
                 continue
             }
             if !useWhisper {
-                let started = (try? await live.start(onPartial: partial)) == true
+                let started = (try? await live.start(meter: meter, onPartial: partial)) == true
                 try Task.checkCancellation()
                 guard allowed() else { return }
                 if started {
@@ -72,7 +95,7 @@ import SlipstreamCore
         worker.executableURL = try runtime.executable("slipstream-whisper")
         worker.currentDirectoryURL = worker.executableURL?.deletingLastPathComponent()
         worker.environment = ProcessInfo.processInfo.environment.filter { $0.key != "GGML_BACKEND_PATH" }
-        worker.arguments = [runtime.whisper.path]
+        worker.arguments = [runtime.whisper.path, Locale.current.language.languageCode?.identifier == "en" ? "en" : "auto"]
         worker.standardInput = input; worker.standardOutput = output; worker.standardError = FileHandle.nullDevice
         let node = engine.inputNode
         let source = node.outputFormat(forBus: 0)
@@ -83,13 +106,34 @@ import SlipstreamCore
         }
         let sink = AudioSink(converter: converter, writer: input.fileHandleForWriting)
         try worker.run(); process = worker
-        node.installTap(onBus: 0, bufferSize: 2048, format: source) { buffer, _ in sink.accept(buffer) }
+        let meter = self.meter
+        node.installTap(onBus: 0, bufferSize: 2048, format: source) { buffer, _ in meter.measure(buffer); sink.accept(buffer) }
         tapped = true
+        engine.prepare()
         try engine.start()
         var epoch: UInt32 = 1
         var stable = ""
+        // Read short decoder updates as soon as the pipe is readable.
+        let lines = AsyncStream<String> { continuation in
+            let handle = output.fileHandleForReading
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { continuation.finish() }
+                var remaining = Data()
+                while true {
+                    let chunk = handle.availableData
+                    if chunk.isEmpty { return }
+                    remaining.append(chunk)
+                    while let end = remaining.firstIndex(of: 10) {
+                        continuation.yield(String(decoding: remaining[..<end], as: UTF8.self))
+                        remaining.removeSubrange(...end)
+                    }
+                }
+            }
+        }
+        var ended = false
         let reader = Task { @MainActor in
-            for try await line in output.fileHandleForReading.bytes.lines {
+            defer { ended = true }
+            for await line in lines {
                 guard !Task.isCancelled, allowed(), !paused() else { continue }
                 let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
                 guard parts.count == 3, UInt32(parts[0]) == epoch else { continue }
@@ -105,7 +149,7 @@ import SlipstreamCore
         defer { reader.cancel(); sink.setEpoch(nil) }
         var muted = false
         while allowed() && !Task.isCancelled {
-            guard worker.isRunning, engine.isRunning, !sink.failed else {
+            guard !ended, worker.isRunning, engine.isRunning, !sink.failed else {
                 throw RuntimeError.message("Whisper stopped. Restart listening or choose Apple Speech in Voice.")
             }
             if paused() != muted {

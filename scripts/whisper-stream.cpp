@@ -23,6 +23,7 @@ void capture() {
     std::vector<float> pcm;
     uint32_t epoch = 0, header[2];
     int voiced = 0, silence = 0, sent = 0;
+    float floor = 0.00045f;
     while (std::fread(header, sizeof(header), 1, stdin) == 1) {
         if (epoch != header[0]) {
             epoch = header[0]; pcm.clear(); voiced = silence = sent = 0;
@@ -35,8 +36,12 @@ void capture() {
         float power = 0;
         for (float x : samples) power += x*x;
         pcm.insert(pcm.end(), samples.begin(), samples.end());
-        if (power / n > 0.00004f) { voiced += n; silence = 0; }
-        else silence += n;
+        const float rms = std::sqrt(power / n);
+        const float threshold = std::max(0.0010f, floor * 2.8f);
+        if (rms > threshold) { voiced += n; silence = 0; }
+        else { silence += n; floor += (rms - floor) * 0.08f; }
+        // Adapt to sustained background noise without raising the floor on short words.
+        if (voiced > 16000 && silence == 0) floor += (rms - floor) * 0.008f;
         if (voiced < 2400 && silence >= 12800) {
             voiced = sent = 0;
             if (pcm.size() > 4800) pcm.erase(pcm.begin(), pcm.end()-4800);
@@ -63,7 +68,7 @@ void capture() {
 
 int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--help") { puts("slipstream-whisper model"); return 0; }
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     auto *ctx = whisper_init_from_file_with_params(argv[1], whisper_context_default_params());
     if (!ctx) return 3;
     auto p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
@@ -71,7 +76,8 @@ int main(int argc, char **argv) {
     p.print_realtime = p.print_progress = p.print_timestamps = p.print_special = false;
     p.no_context = p.no_timestamps = p.suppress_nst = true;
     p.temperature_inc = 0;
-    p.language = "auto";
+    p.language = argc == 3 ? argv[2] : "auto";
+    p.initial_prompt = "Slipstream, Slippy.";
     std::thread reader(capture);
     while (true) {
         std::unique_lock<std::mutex> guard(lock);

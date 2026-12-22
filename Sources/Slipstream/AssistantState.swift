@@ -104,6 +104,8 @@ import SlipstreamCore
     }
     @Published var activeListening = false
     @Published var activeTranscript = ""
+    @Published var inputLevel = 0.0
+    @Published var hearingWake = false
     @Published var listeningStatus = ""
     var bubbleVisible = false
     var onShowBubble: (() -> Void)?
@@ -197,10 +199,11 @@ import SlipstreamCore
         Task { do { try await runtime.remove(value.model); await refresh() } catch { notice = error.localizedDescription } }
     }
     func startLaunchListening() {
+        let firstRequest = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
         guard LaunchListening.shouldStart(enabled: listenOnLaunch, ready: ready,
-            microphoneEnabled: useMicrophone, authorized: Access.microphone.granted,
+            microphoneEnabled: useMicrophone, authorized: Access.microphone.granted || firstRequest,
             alreadyListening: activeListening) else { return }
-        startListening(requestPermission: false)
+        startListening(requestPermission: firstRequest)
     }
     func toggleActiveListening() {
         if activeListening { stopActiveListening(); return }
@@ -212,44 +215,66 @@ import SlipstreamCore
             notice = "Enable the microphone and finish the current task first."; return
         }
         let id = UUID(); listeningID = id
-        let session = ActiveSpeechSession(); activeSpeech = session
         activeListening = true; activeTranscript = ""; listeningStatus = "Starting microphone"
         listeningTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.listeningID == id {
                     self.stopWindowFeed(); self.activeListening = false; self.activeSpeech = nil; self.listeningTask = nil
+                    self.inputLevel = 0; self.hearingWake = false
                     self.activeTranscript = ""; self.listeningStatus = ""
                 }
             }
             if requestPermission && !Access.microphone.granted { await Access.microphone.request() }
             guard !Task.isCancelled, self.listeningID == id, self.useMicrophone, Access.microphone.granted else {
-                if self.listeningID == id { self.notice = "Microphone access is unavailable. Grant it in System Settings."; self.response = self.notice }
+                if self.listeningID == id { self.notice = "Microphone access is unavailable. Grant it in System Settings."; self.response = self.notice; self.onShowBubble?() }
                 return
             }
             do {
                 self.startWindowFeed(id: id)
-                try await session.run(runtime: self.runtime, allowed: { [weak self] in
-                    guard let self else { return false }
-                    return self.listeningID == id && self.activeListening && self.useMicrophone && Access.microphone.granted
-                }, paused: { [weak self] in
-                    guard let self else { return true }
-                    return self.installing || self.speech.isSpeaking
-                }, status: { [weak self] value in
-                    guard let self, self.listeningID == id else { return }
-                    if self.listeningStatus != value { self.listeningStatus = value }
-                }, partial: { [weak self] text in
-                    guard let self, self.listeningID == id else { return }
-                    if self.bubbleVisible { self.activeTranscript = text }
-                }, utterance: { [weak self] text in
-                    guard let self, self.listeningID == id, self.activeListening else { return }
-                    self.handleUtterance(text)
-                })
+                var retries = 0
+                while self.listeningID == id && !Task.isCancelled {
+                    let session = ActiveSpeechSession()
+                    self.activeSpeech = session
+                    let start = Date()
+                    do {
+                        try await session.run(runtime: self.runtime, allowed: { [weak self] in
+                            guard let self else { return false }
+                            return self.listeningID == id && self.activeListening && self.useMicrophone && Access.microphone.granted
+                        }, paused: { [weak self] in
+                            guard let self else { return true }
+                            return self.installing || self.speech.isSpeaking
+                        }, level: { [weak self] value in
+                            guard let self, self.listeningID == id else { return }
+                            if abs(self.inputLevel - value) > 0.01 { self.inputLevel = value }
+                        }, status: { [weak self] value in
+                            guard let self, self.listeningID == id else { return }
+                            if self.listeningStatus != value { self.listeningStatus = value }
+                        }, partial: { [weak self] text in
+                            guard let self, self.listeningID == id else { return }
+                            self.hearingWake = VoiceActivation.isWakeWord(text) || VoiceActivation.command(from: text) != nil
+                            if self.bubbleVisible { self.activeTranscript = text }
+                        }, utterance: { [weak self] text in
+                            guard let self, self.listeningID == id, self.activeListening else { return }
+                            self.hearingWake = false
+                            self.handleUtterance(text)
+                        })
+                        break
+                    } catch {
+                        try Task.checkCancellation()
+                        guard self.listeningID == id, Access.microphone.granted else { return }
+                        if Date().timeIntervalSince(start) > 30 { retries = 0 }
+                        guard retries < 3 else { throw error }
+                        retries += 1
+                        self.listeningStatus = "Reconnecting microphone"
+                        try await Task.sleep(nanoseconds: UInt64(retries) * 600_000_000)
+                    }
+                }
                 if self.listeningID == id && !Task.isCancelled && !Access.microphone.granted {
                     self.notice = "Listening stopped because microphone access was revoked."
                 }
             } catch is CancellationError {} catch {
-                if self.listeningID == id { self.notice = error.localizedDescription; self.response = error.localizedDescription }
+                if self.listeningID == id { self.notice = error.localizedDescription; self.response = error.localizedDescription; self.onShowBubble?() }
             }
         }
     }
@@ -258,6 +283,7 @@ import SlipstreamCore
         listeningID = UUID(); stopWindowFeed()
         listeningTask?.cancel(); listeningTask = nil
         activeSpeech?.stop(); activeSpeech = nil
+        inputLevel = 0; hearingWake = false
         activeListening = false; activeTranscript = ""; listeningStatus = ""
     }
     private func handleUtterance(_ text: String) {
@@ -292,10 +318,6 @@ import SlipstreamCore
         activeTranscript = clean
         prompt = String(command.prefix(4000))
         submit()
-    }
-    func toggleMic() {
-        if activeListening { stopActiveListening(); return }
-        toggleActiveListening()
     }
     func submit() {
         let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)

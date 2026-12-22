@@ -16,9 +16,13 @@ final class BubblePanel: NSPanel {
     let state = AssistantState()
     var statusItem: NSStatusItem?
     var panel: BubblePanel?
+    private var dock: NSPanel?
+    private var resumeAfterWake = false
+    private var suspended = Set<Notification.Name>()
     var setup: NSWindow?
     var settings: NSWindow?
     private var resumeAfterSettings = false
+    private var couldListenBeforeSettings = false
     var cancellables = Set<AnyCancellable>()
     var observer: NSObjectProtocol?
     var sleepObservers: [NSObjectProtocol] = []
@@ -54,6 +58,7 @@ final class BubblePanel: NSPanel {
         state.$activeListening.combineLatest(state.$streamingWindow).sink { [weak self] enabled, streaming in
             Task { @MainActor in
                 guard let self else { return }
+                self.updateDock()
                 self.listeningItem?.title = enabled ? "Stop active listening" : "Start active listening"
                 self.statusItem?.button?.image = enabled ? NSImage(systemSymbolName: streaming ? "macwindow" : "mic.fill", accessibilityDescription: streaming ? "Slipstream listening and observing the window" : "Slipstream listening session active") : self.markImage()
                 self.statusItem?.button?.toolTip = streaming ? "Slipstream — microphone and window stream active" : enabled ? "Slipstream — microphone session active" : "Slipstream"
@@ -61,10 +66,31 @@ final class BubblePanel: NSPanel {
         }.store(in:&cancellables)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             let token = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.resumeAfterSettings = false; self?.state.stopActiveListening(); self?.state.cancel() }
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.suspended.insert(name)
+                    self.resumeAfterWake = self.resumeAfterWake || self.state.activeListening
+                    self.state.stopActiveListening()
+                    self.state.cancel()
+                    self.dismissBubble()
+                }
             }
             sleepObservers.append(token)
         }
+        for (wake, sleep) in [(NSWorkspace.didWakeNotification, NSWorkspace.willSleepNotification),
+                              (NSWorkspace.screensDidWakeNotification, NSWorkspace.screensDidSleepNotification),
+                              (NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.sessionDidResignActiveNotification)] {
+            sleepObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: wake, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.suspended.remove(sleep)
+                    guard self.suspended.isEmpty, self.resumeAfterWake else { return }
+                    self.resumeAfterWake = false
+                    self.state.startLaunchListening()
+                }
+            })
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         observer = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main) { [weak self] n in
             guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
@@ -128,6 +154,33 @@ final class BubblePanel: NSPanel {
             state.cancel(); state.response = ""; state.prompt = ""
         }
         panel?.orderOut(nil)
+        updateDock()
+    }
+    private func updateDock() {
+        guard state.activeListening, !state.bubbleVisible, suspended.isEmpty else {
+            dock?.orderOut(nil)
+            return
+        }
+        if dock == nil {
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 150, height: 38),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hidesOnDeactivate = false
+            p.level = .floating
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in self?.showBubble() })
+            dock = p
+        }
+        layoutPanels()
+        dock?.orderFrontRegardless()
+    }
+    @objc private func screenChanged(_ notification: Notification) { layoutPanels() }
+    private func layoutPanels() {
+        guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        for window in [dock, panel].compactMap({ $0 }) {
+            window.setFrameTopLeftPoint(NSPoint(x: round(frame.midX - window.frame.width / 2), y: frame.maxY - 4))
+        }
     }
     private func startOutsideMonitoring() {
         stopOutsideMonitoring()
@@ -156,18 +209,19 @@ final class BubblePanel: NSPanel {
     func showBubble() {
         if panel?.isVisible == true { return }
         state.bubbleVisible = true
+        dock?.orderOut(nil)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {
             let p = BubblePanel(contentRect:NSRect(x:0,y:0,width:470,height:106),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = true; p.level = .floating
-            p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+            p.isMovable = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
             p.onDismiss = { [weak self] in self?.dismissBubble() }
             p.contentView = NSHostingView(rootView:BubbleView(state:state,
                 onDismiss:{ [weak self] in self?.dismissBubble() },
                 onHeightChange:{ [weak self] height in self?.resizeBubble(height:height) }))
-            p.center(); panel = p
+            panel = p
         }
-        resizeBubble(height:106)
+        layoutPanels()
         panel?.makeKeyAndOrderFront(nil)
         state.bubblePresentation += 1
         startOutsideMonitoring()
@@ -197,7 +251,10 @@ final class BubblePanel: NSPanel {
         NSApp.activate(ignoringOtherApps:true); setup?.makeKeyAndOrderFront(nil); setup?.orderFrontRegardless()
     }
     @objc func showSettings() {
-        if settings?.isVisible != true { resumeAfterSettings = state.activeListening }
+        if settings?.isVisible != true {
+            resumeAfterSettings = state.activeListening
+            couldListenBeforeSettings = state.listenOnLaunch && state.useMicrophone && Access.microphone.granted
+        }
         state.stopActiveListening(); dismissBubble()
         setup?.orderOut(nil)
         if settings == nil { settings = makeWindow(title:"Slipstream Settings",size:NSSize(width:850,height:650),content:SettingsView(state:state)) }
@@ -207,11 +264,11 @@ final class BubblePanel: NSPanel {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === settings else { return }
         defer { resumeAfterSettings = false }
-        if resumeAfterSettings { state.startLaunchListening() }
+        if (resumeAfterSettings || !couldListenBeforeSettings) && suspended.isEmpty { state.startLaunchListening() }
     }
     @objc func toggleListening() {
         if state.activeListening { state.stopActiveListening() }
-        else { showBubble(); state.toggleActiveListening() }
+        else { state.toggleActiveListening() }
     }
     @objc func clearConversation() { state.clearConversation() }
     @objc func stopTask() { resumeAfterSettings = false; state.stopActiveListening(); state.cancel(); state.response = "Stopped." }
