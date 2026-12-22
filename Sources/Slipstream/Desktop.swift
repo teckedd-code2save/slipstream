@@ -46,20 +46,11 @@ enum Access: String, CaseIterable, Identifiable {
         return Desktop.attribute(target, kAXRoleAttribute) != nil
     }
 
-    @MainActor private static var screenKitAuthorizedUntil = Date.distantPast
-    // ScreenCaptureKit may confirm access before the legacy preflight does. Keep
-    // that confirmation brief so a later revoked permission cannot look sticky.
-    @MainActor static var screenKitAuthorized: Bool {
-        get { Date() < screenKitAuthorizedUntil }
-        set { screenKitAuthorizedUntil = newValue ? Date().addingTimeInterval(20) : .distantPast }
-    }
-    // ScreenCaptureKit enumeration can display a consent sheet. Only a Grant click may initiate it.
-    @MainActor private static func requestScreen() async {
-        if CGPreflightScreenCaptureAccess() { screenKitAuthorized = false; return }
-        do {
-            _ = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            screenKitAuthorized = true
-        } catch { screenKitAuthorized = false }
+    @MainActor static var screenConsent = ScreenConsent()
+    @MainActor private static var requestedScreen = false
+
+    @MainActor static func captureFailed(_ error: Error) {
+        if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue { screenConsent.denied() }
     }
 
     var title: String { switch self { case .microphone: return "Microphone"; case .screen: return "Screen recording"; case .accessibility: return Self.scoped ? "App control" : "Accessibility" } }
@@ -68,7 +59,7 @@ enum Access: String, CaseIterable, Identifiable {
     @MainActor var granted: Bool {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        case .screen: return CGPreflightScreenCaptureAccess() || Self.screenKitAuthorized
+        case .screen: return Self.screenConsent.observe(enabled: CGPreflightScreenCaptureAccess())
         case .accessibility: return Self.systemControl
         }
     }
@@ -79,7 +70,12 @@ enum Access: String, CaseIterable, Identifiable {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
             else { openSettings() }
         case .screen:
-            await Self.requestScreen()
+            Self.screenConsent.retry()
+            if granted { return }
+            if !Self.requestedScreen {
+                Self.requestedScreen = true
+                if CGRequestScreenCaptureAccess() { return }
+            }
             if !granted { openSettings() }
         case .accessibility:
             if let target, Self.canControl(target, prompt: true) { return }
@@ -158,7 +154,7 @@ enum Desktop {
             }
             let pid = app.processIdentifier
             if let expected, expected != pid { return fallback }
-            guard Access.canControl(pid, prompt: expected == nil) else {
+            guard Access.canControl(pid) else {
                 return "Results opened. Allow control of \(app.localizedName ?? "your browser") to select a video."
             }
             expected = pid
@@ -183,7 +179,7 @@ enum Desktop {
             return nil
         }
         let document = address(window, "AXDocument")
-        let deadline = Date().addingTimeInterval(0.18)
+        let deadline = Date().addingTimeInterval(0.55)
         var stack: [(AXUIElement, Bool)] = [(window, false)]
         var visited = 0
         while let (node, inResults) = stack.popLast(), visited < 1200, Date() < deadline {
@@ -191,13 +187,23 @@ enum Desktop {
             visited += 1
             if visited.isMultiple(of: 24) {
                 await Task.yield()
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { return nil }
+                if await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier != pid }) { return nil }
             }
             let role = string(node, kAXRoleAttribute)
             var matched = inResults
             if role == "AXWebArea" {
                 guard let url = address(node, "AXURL") ?? document, VideoDestination.isResults(url, for: query)
                     else { continue }
+                // Browser chrome can contain hundreds of controls before the
+                // results. Prefer the document link index when it is available.
+                if let links = attribute(node, "AXLinks") as? [AXUIElement] {
+                    for item in links.prefix(100) {
+                        guard !Task.isCancelled, Date() < deadline else { return nil }
+                        if let link = address(item, "AXURL"), let watch = VideoDestination.watch(link) {
+                            return watch
+                        }
+                    }
+                }
                 matched = true
             } else if matched && role == "AXLink", let url = address(node, "AXURL"),
                       let video = VideoDestination.watch(url) { return video }
@@ -216,12 +222,12 @@ enum Desktop {
         let allowed = allowAX && Access.canControl(pid)
         let screenAllowed = allowScreen && Access.screen.granted
         let appName = app.localizedName ?? "Unknown"
-        let (context, captureFailed) = try await Task.detached(priority: .userInitiated) {
-            try await gather(pid: pid, appName: appName, withVision: withVision, allowAX: allowAX,
-                             allowed: allowed, allowScreen: allowScreen, screenAllowed: screenAllowed,
-                             liveObservation: liveObservation)
-        }.value
-        if captureFailed { Access.screenKitAuthorized = false }
+        // Nonisolated async work runs on the generic executor and inherits
+        // cancellation from the caller. Only publish a still-current result.
+        let context = try await gather(pid: pid, appName: appName, withVision: withVision, allowAX: allowAX,
+                                       allowed: allowed, allowScreen: allowScreen, screenAllowed: screenAllowed,
+                                       liveObservation: liveObservation)
+        try Task.checkCancellation()
         return context
     }
 
@@ -229,7 +235,7 @@ enum Desktop {
     // thread; only permission checks and UI updates run on the main actor.
     private static func gather(pid: pid_t, appName: String, withVision: Bool, allowAX: Bool, allowed: Bool,
                                allowScreen: Bool, screenAllowed: Bool,
-                               liveObservation: ScreenObservation?) async throws -> (DesktopContext, Bool) {
+                               liveObservation: ScreenObservation?) async throws -> DesktopContext {
         var rows: [String] = ["Application: \(appName)"]
         var targets: [DesktopTarget] = []
         let window = allowed ? focusedWindow(pid) : nil
@@ -275,16 +281,17 @@ enum Desktop {
         }
         if allowed && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
         var png: Data?
-        var captureFailed = false
         if screenAllowed {
             do {
+                try Task.checkCancellation()
                 let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? ""
                 if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
                    Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
                     rows.append("OCR: \(liveObservation.text)")
-                    return (DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil), false)
+                    return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil)
                 }
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                try Task.checkCancellation()
                 let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
                 let title = window.map { string($0, kAXTitleAttribute) } ?? ""
                 let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
@@ -294,6 +301,7 @@ enum Desktop {
                     config.width = max(1, Int(candidate.frame.width * scale))
                     config.height = max(1, Int(candidate.frame.height * scale)); config.showsCursor = false
                     let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: candidate), configuration: config)
+                    try Task.checkCancellation()
                     let ocr = VNRecognizeTextRequest(); ocr.recognitionLevel = .fast
                     try VNImageRequestHandler(cgImage: image).perform([ocr])
                     let recognized = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
@@ -302,11 +310,12 @@ enum Desktop {
                 } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
             } catch is CancellationError { throw CancellationError() }
             catch {
-                captureFailed = true
+                try Task.checkCancellation()
+                await Access.captureFailed(error)
                 rows.append("Window capture unavailable; using accessible controls only.")
             }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }
-        return (DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png), captureFailed)
+        return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
     }
     static func isStillValid(_ target: DesktopTarget) -> Bool {
         let role = string(target.element, kAXRoleAttribute)

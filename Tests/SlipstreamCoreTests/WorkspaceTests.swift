@@ -21,6 +21,17 @@ final class WorkspaceTests: XCTestCase {
         return ToolCatalog([mail, browser, tool("r", "JetBrains Rider", [.open, .interact])])
     }
 
+    @MainActor func testDockedSpeech() async throws {
+        let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
+            Data(#"{"choice":"command"}"#.utf8)
+        }
+        XCTAssertEqual(direct, .execute([WorkspaceStep(kind: .open, tool: browser, query: "")]))
+        let ambient = try await RequestMenu("See you later", catalog: catalog).decide(model: "test", docked: true) { _ in
+            Data(#"{"choice":"conversation"}"#.utf8)
+        }
+        XCTAssertEqual(ambient, .ignore)
+    }
+
     func testMentionOrderFollowsRequestInsteadOfCatalogOrNameLength() {
         let apps = ToolCatalog([browser, tool("a", "Notes", [.open])])
         XCTAssertEqual(apps.mentions(in: "Open Notes and then Google Chrome and Notes").map(\.name),
@@ -75,8 +86,33 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: phrase)]), .clarify)
         }
         let draft = RequestMenu("I need to send an email", catalog: catalog)
-        XCTAssertTrue(draft.choices.contains("compose Mail"))
+        XCTAssertFalse(draft.choices.contains("compose Mail"), "Default handlers stay out of the general menu")
         XCTAssertEqual(try draft.resolve([.init(action: "open start a blank email")]), .clarify)
+    }
+
+    @MainActor func testGoalBeforeHandlers() async throws {
+        for (goal, expected) in [("transaction", RequestPlan.transaction), ("other", .clarify)] {
+            var votes = ["command", goal] + (goal == "transaction" ? ["order"] : [])
+            let result = try await RequestMenu("Order me some food.", catalog: catalog).decide(model: "test", docked: true) { body in
+                let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
+                XCTAssertEqual(messages.last?["content"], "Order me some food.")
+                XCTAssertFalse(messages.description.contains("Google Chrome"))
+                guard !votes.isEmpty else { throw RuntimeError.message("Unexpected tool selection") }
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(result, expected)
+        }
+    }
+
+    @MainActor func testSameTopicDifferentGoal() async throws {
+        for (goal, kind) in [("playback", WorkspaceStep.Kind.play), ("search", .search)] {
+            var votes = ["command", goal, "anime."]
+            let result = try await RequestMenu("Show me anime.", catalog: catalog).decide(model: "test") { _ in
+                guard !votes.isEmpty else { throw RuntimeError.message("Unexpected vote") }
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(result, .execute([WorkspaceStep(kind: kind, tool: browser, query: "anime")]))
+        }
     }
 
     func testWebTargetsAndLiteralArguments() throws {
@@ -171,23 +207,30 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
-    func testGenericOrderDoesNotOfferBrowserActions() throws {
-        let menu = RequestMenu("Order me something to eat", catalog: catalog)
-        XCTAssertFalse(menu.choices.contains("play Google Chrome"))
-        XCTAssertFalse(menu.choices.contains("search Google Chrome"))
-        XCTAssertFalse(menu.choices.contains("visit Google Chrome"))
-        XCTAssertFalse(menu.choices.contains("current window"))
-        XCTAssertEqual(try menu.resolve([.init(action: "play Google Chrome", text: "something")]), .clarify)
+    @MainActor func testUnrelatedRequestsCannotUseDefaultHandlers() async throws {
+        for goal in ["draft", "transaction"] {
+            var votes = ["command", goal, "other"]
+            let plan = try await RequestMenu("Open your eyes", catalog: catalog).decide(model: "test") { body in
+                let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
+                XCTAssertFalse(messages.description.contains("Google Chrome"))
+                guard !votes.isEmpty else { throw RuntimeError.message("Unexpected handler") }
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(plan, .clarify)
+        }
     }
 
-    func testExplicitIntentOffersOnlyMatchingWebActions() {
-        let search = RequestMenu("Search for red pandas", catalog: catalog)
-        XCTAssertTrue(search.choices.contains("search Google Chrome"))
-        XCTAssertFalse(search.choices.contains("play Google Chrome"))
-        let play = RequestMenu("Play me a jazz mix", catalog: catalog)
-        XCTAssertTrue(play.choices.contains("play Google Chrome"))
-        XCTAssertFalse(play.choices.contains("search Google Chrome"))
-        XCTAssertTrue(RequestMenu("What's on my screen?", catalog: catalog).choices.contains("current window"))
+    @MainActor func testGenericOrderDoesNotOfferBrowserActions() async throws {
+        let menu = RequestMenu("Order me something to eat", catalog: catalog)
+        var votes = ["command", "transaction", "order"]
+        let plan = try await menu.decide(model: "test") { body in
+            let format = try XCTUnwrap(body["format"] as? [String:Any])
+            XCTAssertFalse(format.description.contains("Google Chrome"))
+            XCTAssertFalse(format.description.contains("current window"))
+            guard !votes.isEmpty else { throw RuntimeError.message("Unexpected handler") }
+            return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(plan, .transaction)
     }
 
     @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {
@@ -197,6 +240,7 @@ final class WorkspaceTests: XCTestCase {
         let plan = try await menu.decide(model: "test") { body in
             calls += 1
             if calls == 1 { return Data(#"{"choice":"command"}"#.utf8) }
+            if calls == 2 { return Data(#"{"choice":"desktop"}"#.utf8) }
             let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
             let request = try XCTUnwrap(messages.last?["content"])
             let format = try XCTUnwrap(body["format"] as? [String: Any])
@@ -204,6 +248,8 @@ final class WorkspaceTests: XCTestCase {
             let field = try XCTUnwrap(properties["choice"] as? [String: Any])
             let labels = try XCTUnwrap(field["enum"] as? [String])
             XCTAssertTrue(labels.contains("open Notes"))
+            XCTAssertFalse(labels.contains("play Google Chrome"))
+            XCTAssertFalse(labels.contains("search Google Chrome"))
             XCTAssertTrue(labels.contains("clarify"))
             XCTAssertTrue(request.contains("Please open Notes"))
             return Data(#"{"choice":"open Notes"}"#.utf8)

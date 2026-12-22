@@ -12,7 +12,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Confirm no model request is sent outside loopback, and model downloads are the only intended external requests.
 
 ## Window interaction regression (physical Mac)
-- After setup, verify there is no floating top-center dock while listening; only the menu bar icon shows the session. Use the shortcut or say a request and verify the panel appears below the menu bar.
+- After setup, verify the top-center waveform follows speech. Hide it in Settings → Voice and verify a spoken request still opens the panel after you leave Settings.
 - Speak softly and loudly. Check that the waveform follows the input in the open panel, settles on silence and respects Reduce Motion. Verify placement after switching displays.
 - Escape, the S mark and repeated hotkey dismiss the bubble; clicking any other app or switching apps dismisses it without swallowing the click.
 - Open Settings or Setup while the bubble is visible: the bubble disappears, settings controls and tabs respond, and closing/minimizing does not resurrect it.
@@ -32,7 +32,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Say “Hey Slippy, open Rider” with Rider installed. Check it launches without manual review. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination. Ask “Order me something to eat” and verify no browser, YouTube or unrelated action runs.
 
 - Run the same requests using Essential, Everyday and Advanced, where supported. Confirm that removing a legacy 0.5B model has no effect and inference stays on loopback.
-- Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. Leave a reply visible and check that background conversation does not submit a second request.
+- Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. With the wake phrase required, collapse the panel and check that conversation is ignored.
 - With Chrome in front and a different browser set as default, request a song, a Swift tutorial and an explicit search. Verify which browser receives the request and inspect the query itself. Check a blocked autoplay and an inaccessible results page separately.
 - With all-apps control already enabled, verify both Finder and another app. Reopen Slipstream Settings while screen permission is denied. Switching tabs and returning should never open another system prompt.
 - Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.
@@ -43,7 +43,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - With window context attached, say “Open Notes, then click New Note”. Switch away before Notes gains focus. Confirm that the second step cannot land in another app. Repeat without changing focus and verify the confirmation.
 - Ask “How do I click Send?” while a real Send button is visible. Confirm the request produces only an answer.
 
-- Launch with microphone permission undecided and verify the first request. Relaunch with access granted. Try “Hey Slippy”, pause, then speak a command. Try “Hey Slipstream, open Calendar” in one breath. Check that a collapsed dock ignores unaddressed speech. Repeat after sleep and wake, with the startup toggle off and with permission denied.
+- Launch with microphone permission undecided and verify the first request. Relaunch with access granted. Try “Hey Slippy”, pause, then speak a command. Try “Hey Slipstream, open Calendar” in one breath. Turn on the background wake phrase requirement and check that unaddressed speech is ignored. Turn it off, close Settings and repeat with a direct request. Repeat after sleep and wake, with the startup toggle off and with permission denied.
 
 - Change the default mail client and ask for a draft again. Verify the new client receives a blank draft. Install a new editor and try its name and supported document type without restarting Slipstream.
 - For a notarized DMG, validate the stapled ticket and test a downloaded copy on another Mac. Check updates signed with the same Developer ID.

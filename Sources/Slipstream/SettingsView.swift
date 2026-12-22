@@ -8,11 +8,7 @@ struct SettingsView: View {
         get { state.settingsTab }
         nonmutating set { state.settingsTab = newValue }
     }
-    private var _removal = State<ModelProfile?>(initialValue: nil)
-    private var removal: ModelProfile? {
-        get { _removal.wrappedValue }
-        nonmutating set { _removal.wrappedValue = newValue }
-    }
+    @State private var removal: ModelProfile?
     private let tabs = [("General","gearshape"),("Models","cpu"),("Voice","waveform"),("Privacy","checkmark.shield"),("About","info.circle")]
     var body: some View {
         HStack(spacing:0) {
@@ -107,7 +103,15 @@ struct SettingsView: View {
                 .onChange(of: preferApple) { _, _ in state.restartSpeechEngine() }
             GlassGroup {
                 LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
-                Text("Listening runs in the background without a floating dock. Speak directly; a wake word is optional. Stop listening from the menu bar.").font(.caption).foregroundStyle(.secondary)
+                Divider()
+                LineRow(title:"Show listening waveform") {
+                    Toggle("Show listening waveform", isOn:$state.showListeningDock).labelsHidden().toggleStyle(.switch)
+                }
+                Divider()
+                LineRow(title:"Require wake phrase in background") {
+                    Toggle("Require wake phrase in background", isOn:$state.requireWakePhrase).labelsHidden().toggleStyle(.switch)
+                }
+                Text(state.requireWakePhrase ? "Say “Hey Slippy” in the background. Speak directly while the bubble is open." : "Speak directly while listening, even with the waveform hidden. Nearby voices can trigger requests.").font(.caption).foregroundStyle(.secondary)
                 Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
                     Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)
@@ -117,7 +121,7 @@ struct SettingsView: View {
                 Divider(); LineRow(title:"Speech model") { Picker("Speech model",selection:$preferApple) { Text("Whisper Live").tag(false); Text("Apple Speech").tag(true) }.labelsHidden().frame(width:180).foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
-            Text("Use the menu bar to stop or restart listening. Speech is transcribed and submitted automatically after a pause, with or without “Hey Slippy”. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
+            Text("Use the menu bar to stop or restart listening. Speech is transcribed and submitted automatically after a pause. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
         }
     }
     var privacy: some View {

@@ -100,7 +100,13 @@ public struct ExecutionSession: Sendable {
     public let objective: String
     public let maximumSteps: Int
     public private(set) var history: [String] = []
-    private var used: [String] = []
+    private struct Attempt: Equatable, Sendable {
+        let action: ActionKind
+        let label: String
+        let text: String
+        let scene: String
+    }
+    private var used: [Attempt] = []
     private var completed = 0
     private var verified = true
     public init(objective: String, maximumSteps: Int = .max) {
@@ -118,15 +124,18 @@ public struct ExecutionSession: Sendable {
         let outcome = evidence == .verifiedText ? "text readback verified" : evidence == .observedChange ? "window changed; effect not independently verified" : "effect unverified"
         history.append("\(proposal.action.rawValue) on \(label): \(outcome)")
     }
-    private func key(_ p: Proposal, _ label: String, _ scene: String) -> String {
-        // Stable across launches; Swift's per-process hashValue is not.
-        "\(p.action.rawValue)|\(label.lowercased())|\(p.action == .setText ? p.text : "")|\(String(scene.prefix(1024)))"
+    private func key(_ p: Proposal, _ label: String, _ scene: String) -> Attempt {
+        Attempt(action: p.action, label: label.lowercased(), text: p.action == .setText ? p.text : "", scene: scene)
     }
 }
 
 
-/// Background speech is addressed explicitly; visible voice sessions are conversational.
+/// A background session can require a wake phrase regardless of waveform visibility.
 public enum VoiceActivation {
+    public static func acceptsDirectSpeech(expanded: Bool, docked: Bool, requireWakePhrase: Bool) -> Bool {
+        expanded || (docked && !requireWakePhrase)
+    }
+
     private static func afterName(_ transcript: String) -> String? {
         let words = transcript.split { $0.isWhitespace || $0.isPunctuation }
         guard !words.isEmpty else { return nil }
@@ -224,6 +233,20 @@ public enum LaunchListening {
     }
 }
 
+
+/// Pause automatic capture retries on a real denial even if preflight lags behind.
+public struct ScreenConsent: Sendable {
+    private var declined = false
+    private var previouslyEnabled = false
+    public init() {}
+    public mutating func observe(enabled: Bool) -> Bool {
+        if enabled && !previouslyEnabled { declined = false }
+        previouslyEnabled = enabled
+        return enabled && !declined
+    }
+    public mutating func denied() { declined = true }
+    public mutating func retry() { declined = false }
+}
 
 /// A Settings visit owns one permission. Opening the pane never implies consent.
 public struct PermissionVisit: Codable, Equatable, Sendable {

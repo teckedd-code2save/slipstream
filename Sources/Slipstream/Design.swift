@@ -102,6 +102,7 @@ struct LineRow<Content: View>: View {
                         .labelsHidden().toggleStyle(.switch).tint(lavender)
                 } else {
                     Button("Grant") { state.setPermission(access, enabled: true) }.controlSize(.small)
+                        .disabled(state.requestingAccess != nil)
                     Button("Settings") { state.openPrivacy(access) }.controlSize(.small)
                 }
             }.padding(.vertical, 6)

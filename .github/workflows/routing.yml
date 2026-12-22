@@ -1,14 +1,16 @@
 name: Local model routing examples
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
+  pull_request:
+    paths: &routing_paths
       - 'Sources/SlipstreamCore/RequestPlan.swift'
       - 'Sources/SlipstreamCore/ToolIntent.swift'
       - 'Sources/SlipstreamCore/WorkspacePlan.swift'
       - 'scripts/evaluate-routing.swift'
       - '.github/workflows/routing.yml'
+  push:
+    branches: [main]
+    paths: *routing_paths
 permissions:
   contents: read
 jobs:

@@ -1,17 +1,17 @@
 # Sign and notarize Slipstream on your Mac
 
-GitHub preview builds use ad-hoc signing. For distribution outside the Mac App Store, use your own Developer ID Application certificate and let Apple notarize the disk image. This requires Apple Developer Program access. A local self-signed certificate won't give Gatekeeper a trusted developer identity, but it solves repeated testing prompts (see below).
+GitHub preview builds use ad-hoc signing. For distribution outside the Mac App Store, use your own Developer ID Application certificate and let Apple notarize the disk image. This requires Apple Developer Program access. A self-signed certificate is for development on your Mac.
 
 ## Local development builds
 
-Ad-hoc signatures change on every build, so macOS treats each rebuild as a new app and asks for Microphone, Screen Recording and Accessibility again. A stable local identity keeps those grants attached across rebuilds.
+Reusing a local identity can help macOS recognize updates. It cannot guarantee that grants survive every rebuild.
 
 ```sh
 bash scripts/local-signing.sh
 SLIPSTREAM_SIGN_IDENTITY='Slipstream Local Signing' bash scripts/package.sh
 ```
 
-The first command creates a self-signed code-signing certificate and imports it into your login keychain (no Apple Developer account needed). The second signs the app, bundled runtimes and DMG with that identity. Locally built apps are not quarantined and open normally. If you copy or download a locally signed build and Gatekeeper blocks it, mark the certificate as trusted in Keychain Access (login → certificate → Get Info → Trust → Always Trust, which asks for your administrator password) or choose Open Anyway once. Never use this identity for public releases; other Macs will not trust it.
+The first command creates or reuses an identity in your login keychain. The second signs the app, runtimes and DMG with it. Keep the private key on your Mac. This does not sign GitHub downloads or provide Apple verification.
 
 ## One-time setup
 

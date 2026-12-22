@@ -7,11 +7,7 @@ struct SetupView: View {
         get { state.setupPage }
         nonmutating set { state.setupPage = newValue }
     }
-    private var _custom = State(initialValue: false)
-    private var custom: Bool {
-        get { _custom.wrappedValue }
-        nonmutating set { _custom.wrappedValue = newValue }
-    }
+    @State private var custom = false
     private let steps = ["Welcome","Your Mac","Set up","Permissions","Ready"]
     var body: some View {
         HStack(spacing: 0) {

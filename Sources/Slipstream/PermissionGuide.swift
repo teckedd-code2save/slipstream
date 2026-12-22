@@ -42,7 +42,11 @@ import SlipstreamCore
                     return
                 case .opening: break
                 case .waiting, .granted:
-                    if !visit.enteredSettings { self.finish(); return }
+                    if !visit.enteredSettings {
+                        self.finish()
+                        self.state.refreshAccess(after: access)
+                        return
+                    }
                     if inSettings {
                         waiting = allowed ? 0 : waiting + 1
                         if self.panel == nil || waiting == 20 || confirmed == 0 && allowed || confirmed > 0 && !allowed {
@@ -53,6 +57,7 @@ import SlipstreamCore
                         if confirmed >= 3 {
                             self.finish()
                             self.returnTo(destination)
+                            self.state.refreshAccess(after: access)
                             if access == .microphone && destination != .setup { self.state.startLaunchListening() }
                             return
                         }
@@ -104,8 +109,23 @@ import SlipstreamCore
                      ? "Already enabled? macOS may still list an older build. Reopen the installed copy or replace the old entry with this app." : hint)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if recovery && !allowed && access != .microphone {
-                    Button("Show running copy in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    HStack {
+                        Button("Reopen Slipstream") {
+                            let configuration = NSWorkspace.OpenConfiguration()
+                            configuration.createsNewApplicationInstance = true
+                            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, error in
+                                Task { @MainActor in
+                                    guard error == nil, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                                        NSSound.beep()
+                                        return
+                                    }
+                                    NSApp.terminate(nil)
+                                }
+                            }
+                        }
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                        }
                     }.controlSize(.small)
                 }
             }

@@ -22,16 +22,16 @@ flowchart TD
 
 ## From voice to a request
 
-After setup, the default launch preference starts listening with microphone permission. There is no floating dock; the menu bar icon shows whether listening is active. Whisper reads 16 kHz mono audio, revises partial captions and marks an utterance final after a pause. On-device Apple Speech is available in Voice settings. Only final utterances can start work.
+After setup, the default launch preference starts listening with microphone permission. The top-center waveform is optional. Whisper reads 16 kHz mono audio, revises partial captions and marks an utterance final after a pause. On-device Apple Speech is available in Voice settings. Only final utterances can start work.
 
-Speech is accepted without a wake word while listening is active. An optional “Hey Slippy” / “Slippy” / “Hey Slipstream” / “Slipstream” prefix is stripped before submission. Saying just the wake word opens the panel without submitting. Stop and review commands remain available during a task. Replies and review prompts are visual. The menu bar controls the listening session, and sleep suspends capture.
+Speech works directly while the panel is open. The background wake phrase is optional. Setup and Settings suppress unaddressed background requests. An optional “Hey Slippy” / “Slippy” / “Hey Slipstream” / “Slipstream” prefix is stripped before submission. Saying just the wake word opens the panel without submitting. Stop and review commands remain available during a task. Replies and review prompts are visual. The menu bar controls the listening session, and sleep suspends capture.
 
 ## Who decides what
 
 | Layer | Responsibility |
 | --- | --- |
 | macOS discovery | Collect app locations, running processes, registered handlers and metadata. Match explicit names and unambiguous short names from the request. |
-| Decision and planning | The selected model first sees the request alone. After a positive task decision, an exact match to one complete action label can run directly. Other requests go back to the model for selection from available actions and targets. A web search or playback task also selects the topic from the user’s own words. |
+| Decision and planning | The selected model first sees the request alone. After a positive task decision, an exact match to one complete action label can run directly. For other requests the model infers a goal before seeing possible handlers. Only compatible actions are exposed. Drafts and transactions get an independent intent check. Orders and bookings prompt for details without running tools. A web search or playback task also selects the topic from the user’s own words. |
 | Validation | Resolve each selection against the same catalog. Reject unavailable or repeated steps, invented search text and sensitive queries. Review consequential edits before execution. |
 | Executor | Recheck the app and relevant handler or running process. Use native macOS APIs. For work inside an app, wait for the intended window and discover its actual Accessibility controls. |
 
@@ -41,13 +41,13 @@ App discovery caches app locations for 60 seconds. It refreshes running apps and
 
 Window streaming is optional. The default is per-request context with permission. Conversation requests have no control candidates. The planner receives the request and app metadata independently of screenshots and OCR.
 
-Web playback and web search actions are only offered when the user's request explicitly refers to playback or the web. Generic commands such as ordering or booking are not mapped to an unrelated browser action. Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. Playback depends on the browser's autoplay policy.
+Only a matching goal enables search or playback. Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. Playback depends on the browser's autoplay policy.
 
 ## Permissions
 
 The guide remembers which Setup or Settings page started the request. It distinguishes opening System Settings from receiving access. While System Settings is frontmost, the guide samples only the requested permission. A successful grant returns to the original page. Returning manually also refreshes the status. A recent visit can resume once after a macOS-requested relaunch. Persisted visit data consists of the permission, return page, optional target bundle ID, time and whether Settings opened.
 
-App control checks for system-wide trust first, then access to the intended process. Status refresh uses a passive screen capture check. Only an explicit Grant request invokes ScreenCaptureKit to request access. macOS makes the final decision for the running, signed copy.
+App control checks for system-wide trust first, then access to the intended process. Status refresh uses a passive screen capture check. Only an explicit Grant request calls the screen capture permission API. A denial pauses automatic retries. macOS makes the final decision for the running, signed copy.
 
 ## Code map
 
@@ -65,7 +65,7 @@ App control checks for system-wide trust first, then access to the intended proc
 
 ## Storage and privacy
 
-Model files and partial downloads reside under `~/Library/Application Support/Slipstream`. Short conversation context is held in memory only and clearable; no persistent chat history or telemetry is implemented. The local server binds to a private random loopback port, receives a minimal environment without host API keys, and sets `OLLAMA_ORIGINS` to a sentinel so browser pages cannot call its API. The Whisper child also receives a minimal environment. Other local processes can still reach the loopback port; that boundary is unchanged. Screen/audio should not be attached unless the user wants them included. Screen content never grants authority to execute instructions. Do not use this early preview for sensitive or irreversible actions without independent verification.
+Model files and partial downloads reside under `~/Library/Application Support/Slipstream`. Short conversation context is held in memory only and clearable; no persistent chat history or telemetry is implemented. The local server binds to a private random loopback port, receives a minimal environment and does not inherit shell credentials. The Whisper child also receives a minimal environment. Other local processes can still reach the loopback port; that boundary is unchanged. Screen/audio should not be attached unless the user wants them included. Screen content never grants authority to execute instructions. Do not use this early preview for sensitive or irreversible actions without independent verification.
 
 ## Measuring understanding
 

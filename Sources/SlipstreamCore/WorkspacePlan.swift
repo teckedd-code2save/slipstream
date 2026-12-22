@@ -131,15 +131,19 @@ private enum SecretFilter {
         "seed phrase", "recovery phrase", "mnemonic", "credit card", "card number", "cvv", "cvc",
         "ssn", "social security", "one time code", "authorization:", "bearer ", "session cookie"
     ]
-    // sk-…, GitHub, Slack, Stripe-style keys, AWS access keys, Google API keys and JWTs.
-    private static let shapes = try! NSRegularExpression(pattern:
-        #"(?i)\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|github_pat_[a-z0-9_]{10,}|xox[baprs]-[a-z0-9-]{8,}|(?:akia|asia)[0-9a-z]{16}|aiza[0-9a-z_-]{20,}|eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,})"#)
     static func blocks(_ query: String) -> Bool {
         if Phrases.contains(query, phrases) { return true }
         let lower = query.lowercased()
-        if lower.contains("-----begin") { return true }
-        let range = NSRange(lower.startIndex..., in: lower)
-        return shapes.firstMatch(in: lower, range: range) != nil
+        let prefixes = ["sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxb-",
+                        "xoxa-", "xoxp-", "xoxr-", "xoxs-", "sk_live_", "rk_live_"]
+        if lower.contains("-----begin") || prefixes.contains(where: { lower.contains($0) }) { return true }
+        let parts = lower.split { !$0.isLetter && !$0.isNumber && !"-_.".contains($0) }
+        for part in parts {
+            if part.count >= 20 && (part.hasPrefix("akia") || part.hasPrefix("asia")) { return true }
+            if part.count >= 24 && part.hasPrefix("aiza") { return true }
+            if part.hasPrefix("eyj"), part.count > 18, part.contains(".") { return true }
+        }
+        return false
     }
 }
 

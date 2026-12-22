@@ -1,6 +1,23 @@
 import XCTest
 @testable import SlipstreamCore
 final class CoreTests: XCTestCase {
+    func testSpeechSurfaces() {
+        XCTAssertTrue(VoiceActivation.acceptsDirectSpeech(expanded: false, docked: true, requireWakePhrase: false))
+        XCTAssertFalse(VoiceActivation.acceptsDirectSpeech(expanded: false, docked: true, requireWakePhrase: true))
+        XCTAssertTrue(VoiceActivation.acceptsDirectSpeech(expanded: true, docked: false, requireWakePhrase: true))
+        XCTAssertFalse(VoiceActivation.acceptsDirectSpeech(expanded: false, docked: false, requireWakePhrase: false))
+    }
+
+    func testDenialStopsStaleCaptureUntilGrantChanges() {
+        var consent = ScreenConsent()
+        XCTAssertTrue(consent.observe(enabled: true))
+        consent.denied()
+        XCTAssertFalse(consent.observe(enabled: true))
+        XCTAssertFalse(consent.observe(enabled: false))
+        XCTAssertTrue(consent.observe(enabled: true))
+        XCTAssertFalse(consent.observe(enabled: false))
+    }
+
     func testProfiles() {
         XCTAssertEqual(ModelProfile.recommended(ramGB: 16, freeGB: 40, appleSilicon: true), .everyday)
         XCTAssertEqual(ModelProfile.recommended(ramGB: 32, freeGB: 40, appleSilicon: true), .advanced)
