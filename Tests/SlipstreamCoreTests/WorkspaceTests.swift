@@ -86,8 +86,33 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: phrase)]), .clarify)
         }
         let draft = RequestMenu("I need to send an email", catalog: catalog)
-        XCTAssertTrue(draft.choices.contains("compose Mail"))
+        XCTAssertFalse(draft.choices.contains("compose Mail"), "Default handlers stay out of the general menu")
         XCTAssertEqual(try draft.resolve([.init(action: "open start a blank email")]), .clarify)
+    }
+
+    @MainActor func testGoalBeforeHandlers() async throws {
+        for (goal, expected) in [("transaction", RequestPlan.transaction), ("other", .clarify)] {
+            var votes = ["command", goal]
+            let result = try await RequestMenu("Order me some food.", catalog: catalog).decide(model: "test", docked: true) { body in
+                let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
+                XCTAssertEqual(messages.last?["content"], "Order me some food.")
+                XCTAssertFalse(messages.description.contains("Google Chrome"))
+                guard !votes.isEmpty else { throw RuntimeError.message("Unexpected tool selection") }
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(result, expected)
+        }
+    }
+
+    @MainActor func testSameTopicDifferentGoal() async throws {
+        for (goal, kind) in [("playback", WorkspaceStep.Kind.play), ("search", .search)] {
+            var votes = ["command", goal, "anime."]
+            let result = try await RequestMenu("Show me anime.", catalog: catalog).decide(model: "test") { _ in
+                guard !votes.isEmpty else { throw RuntimeError.message("Unexpected vote") }
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(result, .execute([WorkspaceStep(kind: kind, tool: browser, query: "anime")]))
+        }
     }
 
     func testWebTargetsAndLiteralArguments() throws {

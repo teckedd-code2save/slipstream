@@ -440,8 +440,12 @@ import SlipstreamCore
                     let review = ActionGate.needsReview(steps, request: input)
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
                     return
+                case .transaction:
+                    response = "Which service should I use, and what exactly should I request? Nothing has been ordered or paid for."
+                    execution = nil
+                    return
                 case .clarify:
-                    response = "What would you like me to do?"
+                    response = "Which app or website should I use for that?"
                     execution = nil
                     return
                 case .controls: controlAccess = true

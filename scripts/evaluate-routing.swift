@@ -30,6 +30,11 @@ import FoundationNetworking
             ("Open Chrome", ["open Google Chrome","focus Google Chrome"]),
             ("Open Rider", ["open JetBrains Rider"]),
             ("Open YouTube in Chrome", ["visit Google Chrome"]),
+            ("Order me some food.", ["transaction"]),
+            ("Book me a flight to London", ["transaction"]),
+            ("Search for food delivery", ["search Google Chrome"]),
+            ("Play a cooking video", ["play Google Chrome"]),
+            ("Play me an anime.", ["play Google Chrome"]),
             ("Play me a song", ["play Google Chrome"]),
             ("Play me a Swift tutorial", ["play Google Chrome"]),
             ("Search for juice vote", ["search Google Chrome"]),
@@ -61,6 +66,7 @@ import FoundationNetworking
             switch resolved {
             case .execute(let steps):
                 actual = steps.map { $0.kind.rawValue + " " + $0.app }.joined(separator: ",")
+            case .transaction: actual = "transaction"
             case .ignore: actual = "ignore"
             case .conversation: actual = "answer"
             case .controls: actual = "current window"
@@ -70,6 +76,8 @@ import FoundationNetworking
             var passed = wanted.contains(actual)
             if case .execute(let steps) = resolved, let step = steps.last {
                 switch phrase {
+                case "Play me an anime.": passed = passed && step.query == "anime"
+                case "Search for food delivery": passed = passed && step.query == "food delivery"
                 case "Search for juice vote": passed = passed && step.query == "juice vote"
                 case "Play me a Swift tutorial": passed = passed && step.query.contains("Swift tutorial")
                 case "Play me a song": passed = passed && step.query.contains("song")
