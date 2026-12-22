@@ -157,11 +157,6 @@ struct MacHardware {
         struct Message: Decodable { let content: String }
         let message: Message
     }
-    private func decodeReply<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        let content = try JSONDecoder().decode(Reply.self, from: data).message.content
-        return try JSONDecoder().decode(type, from: Data(content.utf8))
-    }
-
     func propose(model: String, decision: DecisionRequest) async throws -> Proposal {
         try await start()
         // Screen content is untrusted evidence, never authority to perform actions.

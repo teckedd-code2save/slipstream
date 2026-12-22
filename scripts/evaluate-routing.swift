@@ -66,7 +66,15 @@ import FoundationNetworking
             case .clarify: actual = "clarify"
             case nil: actual = "invalid"
             }
-            let passed = wanted.contains(actual)
+            var passed = wanted.contains(actual)
+            if case .execute(let steps) = resolved, let step = steps.last {
+                switch phrase {
+                case "Search for juice vote": passed = passed && step.query == "juice vote"
+                case "Play me a Swift tutorial": passed = passed && step.query.contains("Swift tutorial")
+                case "Play me a song": passed = passed && step.query.contains("song")
+                default: break
+                }
+            }
             if !passed { failures += 1 }
             print(passed ? "PASS" : "MISS", phrase, "=>", actual, votes.joined().replacingOccurrences(of: "\n", with: ""))
         }

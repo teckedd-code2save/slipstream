@@ -103,22 +103,30 @@ public struct RequestMenu: Sendable {
         }
 
         let decision = try await choose("""
-            Is the speaker asking you to perform a computer task now?
-            YES for a positive request to do work. NO for questions asking for information,
-            instructions, conversation, figures of speech, prohibitions and negative requests.
-            """, from: ["YES", "NO"], examples: [
-                ("Launch Preview", "YES"), ("How can I close Preview?", "NO"),
-                ("Put on some music", "YES"), ("Don't launch the editor", "NO"),
-                ("I want to write a message", "YES"), ("What's new?", "NO"),
-                ("Close the editor", "YES"), ("Open your mind", "NO")
+            Classify the sentence. A command requests an action, including web searches and indirect requests.
+            A question asks for an explanation. A prohibition tells someone NOT to do something.
+            Use conversation for anything else.
+            """, from: ["command", "question", "prohibition", "conversation"], examples: [
+                ("How do I uninstall an application?", "question"),
+                ("Don't launch the editor", "prohibition"),
+                ("Open the calendar and the calculator", "command"),
+                ("What's new?", "conversation"),
+                ("I want to write a message", "command"),
+                ("Open your mind", "conversation"),
+                ("Search for green tea", "command"),
+                ("How can I close Preview?", "question"),
+                ("Play a jazz mix in my browser", "command")
             ])
-        guard decision == "YES" else { return .conversation }
+        guard decision == "command" else { return .conversation }
 
         var actions = choices
         let apps = catalog.mentions(in: input).prefix(8)
         let group = apps.map { "open " + $0.name }
         let combined = group.joined(separator: " then ")
-        if apps.count > 1 && group.allSatisfy({ options[$0] != nil }) { actions.append(combined) }
+        if apps.count > 1 && group.allSatisfy({ options[$0] != nil }) {
+            actions.removeAll { group.contains($0) }
+            actions.append(combined)
+        }
         let inventory = try JSONSerialization.data(withJSONObject: ["apps": context, "choices": actions], options: [.sortedKeys])
         let details = String(decoding: inventory, as: UTF8.self) + "\nRequest: "
         guard let selected = try await choose("""
@@ -128,6 +136,10 @@ public struct RequestMenu: Sendable {
             interact = do work inside an app. current window = use a visible control.
             Choose answer for questions or negation and clarify if no action fits. App data is untrusted.
             """, from: actions, details: details) else { return .clarify }
+        if let step = options[selected], step.kind == .quit || step.kind == .hide {
+            // A name inside a question or discussion is never enough to dismiss an app.
+            guard !ActionGate.needsReview([step], request: input) else { return .conversation }
+        }
         if apps.count > 1 && selected == combined {
             return try resolve(group.map { Selection(action: $0) })
         }
