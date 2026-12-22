@@ -21,6 +21,26 @@ final class WorkspaceTests: XCTestCase {
         return ToolCatalog([mail, browser, tool("r", "JetBrains Rider", [.open, .interact])])
     }
 
+    func testMentionOrderFollowsRequestInsteadOfCatalogOrNameLength() {
+        let apps = ToolCatalog([browser, tool("a", "Notes", [.open])])
+        XCTAssertEqual(apps.mentions(in: "Open Notes and then Google Chrome and Notes").map(\.name),
+                       ["Notes", "Google Chrome"])
+    }
+
+    @MainActor func testReadOnlyVoteStopsBeforeCatalogOrTools() async throws {
+        let menu = RequestMenu("How do I quit Chrome?", catalog: catalog)
+        var calls = 0
+        let result = try await menu.decide(model: "test") { body in
+            calls += 1
+            let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+            XCTAssertEqual(messages.last?["content"], "How do I quit Chrome?")
+            XCTAssertFalse(messages.description.contains("Google Chrome"))
+            return Data(#"{"choice":"question"}"#.utf8)
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(result, .conversation)
+    }
+
     func testOnlyBoundTargetsReachExecutor() throws {
         let menu = RequestMenu("Open Chrome.", catalog: catalog)
         XCTAssertTrue(menu.choices.contains("open Google Chrome"))
@@ -112,6 +132,9 @@ final class WorkspaceTests: XCTestCase {
         let quit = try catalog.bind([.init(kind: .quit, toolID: "t3", query: "")])
         XCTAssertFalse(ActionGate.needsReview(quit, request: "Close Star Browser"))
         XCTAssertTrue(ActionGate.needsReview(quit, request: "Close that app"))
+        XCTAssertTrue(ActionGate.needsReview(quit, request: "How do I quit Star Browser?"))
+        XCTAssertTrue(ActionGate.needsReview(quit, request: "Don't quit Star Browser"))
+        XCTAssertTrue(ActionGate.needsReview(quit, request: "Open Star Browser"))
         let search = try catalog.bind([.init(kind: .search, toolID: "t3", query: "C++ & Swift")])
         XCTAssertTrue(try XCTUnwrap(search.first?.searchURL?.absoluteString).contains("C%2B%2B%20%26%20Swift"))
         XCTAssertTrue(ActionGate.needsReview(search, request: "find a tutorial"))

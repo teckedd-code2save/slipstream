@@ -24,14 +24,17 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - From Setup → Permissions, open Microphone settings. Confirm the guide appears without taking focus. Choose Back without granting and verify the same step is selected and access remains off.
 - Grant Microphone from Settings → Privacy. Check for a green acknowledgement, automatic return to Privacy and live input when listening on launch is enabled. Opening General must keep the waveform active.
 - Grant Screen & System Audio Recording. If macOS requests a relaunch, verify the same step appears once on reopening. Capture a window and compare the result to the permission row.
-- On a Mac with per-app grants, allow one target and leave a second unapproved. Confirm the status follows the intended app and the unapproved one receives no interaction. Repeat on an older Mac using global Accessibility.
+- On a Mac with per-app grants, allow one target and leave a second unapproved. Confirm the status follows the intended app and the unapproved one receives no interaction. Grant control of all apps and repeat with both targets. Repeat on an older Mac using global Accessibility. Leaving Settings open must never trigger repeated recording sheets.
 - Switch to another app during a grant. Verify the guide yields focus. Return to System Settings and finish the grant. Repeat with a previously installed ad-hoc copy replaced in Applications.
 
 ## Voice, routing and workspace actions
 
-- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without a second planning request. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination.
+- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without manual review. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination.
 
-- Install the fast decision model in Models. Test with and without it and check no network requests are made for inference.
+- Run the same requests using Essential, Everyday and Advanced, where supported. Confirm that removing a legacy 0.5B model has no effect and inference stays on loopback.
+- Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. Leave a reply visible and check that background conversation does not submit a second request.
+- With Chrome in front and a different browser set as default, request a song, a Swift tutorial and an explicit search. Verify which browser receives the request and inspect the query itself. Check a blocked autoplay and an inaccessible results page separately.
+- With all-apps control already enabled, verify both Finder and another app. Reopen Slipstream Settings while screen permission is denied. Switching tabs and returning should never open another system prompt.
 - Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.
 - Say “Open Chrome, search for Swift concurrency, then open Rider”. Confirm the search is dispatched once and the editor opens. Try a missing app and check no steps run before app resolution finishes.
 - Quit a named browser, then try an ambiguous quit request. Check that ambiguous targets require review and unsaved work gets the normal save dialog.

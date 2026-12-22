@@ -93,15 +93,16 @@ public struct ToolCatalog: Sendable {
                 }
             }
         }
-        var found: [InstalledTool] = []
+        var found: [(Int, InstalledTool)] = []
         var used = Set<Int>()
         for (range, tool) in candidates.sorted(by: { $0.0.count > $1.0.count }) where used.isDisjoint(with: range) {
             let literal = tokens[range].joined(separator: " ")
             guard named(literal)?.id == tool.id else { continue }
             used.formUnion(range)
-            if !found.contains(tool) { found.append(tool) }
+            found.append((range.lowerBound, tool))
         }
-        return found
+        var ids = Set<String>()
+        return found.sorted { $0.0 < $1.0 }.map { $0.1 }.filter { ids.insert($0.id).inserted }
     }
 
     public func bind(_ plan: [PlannedStep]) throws -> [WorkspaceStep] {

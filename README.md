@@ -36,29 +36,29 @@ Slipstream is an **early developer preview**, not a production-validated autonom
 
 ## Architecture
 
-Spoken and typed requests go to the same decision model. For an app task, Slipstream matches the decision to apps and handlers on this Mac. A clear match goes straight to validation. The planner handles requests that need more steps.
+Spoken and typed requests use the same pipeline. Slipstream discovers available apps and controls, then the selected local model chooses actions from that inventory. A model-generated phrase cannot become an application path.
 
 ```mermaid
 flowchart TD
-    A[Voice or text] --> B{Local decision model}
-    B -->|Question| C[Text reply]
-    B -->|App task| D[Discover installed apps and handlers]
-    B -->|Current window| E[Read available controls]
-    D -->|One clear match| G
-    D -->|Needs planning| F[Local planner]
-    E --> F
-    F --> G{Validate target and action}
-    G -->|Allowed| H[Run through macOS]
-    G -->|Review| I[Ask for confirmation]
-    I -->|Approved| H
-    G -->|Blocked| J[Explain and stop]
-    H -->|More UI work| E
-    H -->|Done| C
+    A[Voice or text] --> B[Discover apps and capabilities]
+    B --> Q{User asks for action?}
+    Q -->|No| D[Show reply]
+    Q -->|Yes| C{Choose available action}
+    C -->|Answer or clarify| D
+    C -->|App tasks| E[Validate actions and targets]
+    C -->|Current window| F[Inspect live controls]
+    F --> E
+    E -->|Allowed| G[Run through macOS]
+    E -->|Needs review| H[Ask for approval]
+    H -->|Approved| G
+    E -->|Blocked| D
+    G -->|More UI work| F
+    G -->|Done| D
 ```
 
-**“Hey Slippy, I need to send a mail.”**
+**“Hey Slippy, play me a Swift tutorial.”**
 
-The planner can select the current default mail handler and request a blank draft. Nothing is sent. Changing the default client changes the catalog on the next request.
+The model first decides if the utterance requests an action. It can choose playback in a registered browser and select “Swift tutorial” from the request. Slipstream opens YouTube results and looks for a video link in the active browser window. If the link is inaccessible, the results stay open for manual selection.
 
 [How the models and safety checks work](docs/ARCHITECTURE.md) · [Test on a Mac](docs/DEVICE_TESTS.md) · [Roadmap](ROADMAP.md)
 
@@ -80,10 +80,10 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | Request | Path |
 | --- | --- |
 | `I need to send a mail` | Request a blank draft in the default mail app. Nothing is sent. |
-| `I need to pair my headphones` | Find an appropriate settings app and inspect its controls |
-| `Schedule a meeting` | Find an installed calendar tool |
-| `open Finder` | Native application launch |
-| `open Chrome, search for Swift concurrency, then open Rider` | Send a Google query to Chrome and launch Rider |
+| `Open Rider` | Launch JetBrains Rider if that short name identifies one installation. |
+| `Play me a Swift tutorial` | Look for a video through a registered browser and try to open a result. |
+| `Open Notes then open Rider` | Launch both apps in the order requested. |
+| `How do I quit Chrome?` | Answer without quitting the browser. |
 | `open Notes, then click New Note` | Wait for Notes, check its controls and ask before clicking. Requires window context and Accessibility. |
 | `switch to VS Code` | Activate a running editor |
 | `quit Xcode` | Request a normal quit directly |
@@ -92,11 +92,11 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `replace text in "Search" with "hello"` | Review the text replacement |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Web searches send your query to Google through the specified browser or your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
+Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
 
 ### Voice and window controls
 
-- Listening defaults on after setup with microphone permission. Say **“Hey Slippy”**, **“Slippy”**, **“Hey Slipstream”** or **“Slipstream”**, alone or followed by a request. The compact dock shows audio levels. The expanded panel accepts speech without a wake word and submits after a pause.
+- Listening defaults on after setup with microphone permission. Say **“Hey Slippy”**, **“Slippy”**, **“Hey Slipstream”** or **“Slipstream”**, alone or followed by a request. The compact dock shows audio levels. Opening the panel gives you 15 seconds to start a request without a wake word. Speech submits after a pause. Say the wake word again for another request.
 - Say “confirm” or “cancel” for a pending action, or “stop” to interrupt. Use the menu bar to stop listening, and Settings → Voice to turn off listening on launch.
 - Window context defaults on for voice and text when permission is available. Manage it in **Settings → Voice**. Turning it off stops any window stream. Continuous streaming remains opt-in.
 - The panel docks at the top center. Escape, the S mark or an outside click collapses it while listening continues.
@@ -112,7 +112,7 @@ In Setup or Settings, choose **Grant** for the capability you want. If macOS ope
 
 ## Local models
 
-Setup downloads **Qwen2.5 0.5B** for fast decisions (about 400 MB). The selected profile handles routing if the small model is missing or fails. It also plans actions and answers questions.
+Your selected profile handles interpretation, planning and replies. Earlier installations may still have the old 0.5B model on disk. You can remove it in Settings → Models.
 
 | Profile | Model | Approx. model disk | Minimum RAM (heuristic) |
 | --- | --- | ---: | ---: |

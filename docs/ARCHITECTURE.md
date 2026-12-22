@@ -1,59 +1,59 @@
 # How Slipstream works
 
-Speech and typing enter the same local pipeline. The decision model interprets the request. Slipstream matches simple requests to apps and handlers on the Mac. The selected model plans multi-step tasks.
+Slipstream first discovers the apps and handlers on this Mac. The selected model sees a list of available actions for the request and can choose one or more steps, answer a question or ask for clarification.
 
 ```mermaid
 flowchart TD
-    A[Voice or text] --> B{Local decision model}
-    B -->|Question| C[Text reply]
-    B -->|App task| D[Discover installed apps and handlers]
-    B -->|Current window| E[Read available controls]
-    D -->|One clear match| G
-    D -->|Needs planning| F[Local planner]
-    E --> F
-    F --> G{Validate target and action}
-    G -->|Allowed| H[Run through macOS]
-    G -->|Review| I[Ask for confirmation]
-    I -->|Approved| H
-    G -->|Blocked| J[Explain and stop]
-    H -->|More UI work| E
-    H -->|Done| C
+    A[Voice or text] --> B[Discover apps and capabilities]
+    B --> Q{User asks for action?}
+    Q -->|No| D[Show reply]
+    Q -->|Yes| C{Choose available action}
+    C -->|Answer or clarify| D
+    C -->|App tasks| E[Validate actions and targets]
+    C -->|Current window| F[Inspect live controls]
+    F --> E
+    E -->|Allowed| G[Run through macOS]
+    E -->|Needs review| H[Ask for approval]
+    H -->|Approved| G
+    E -->|Blocked| D
+    G -->|More UI work| F
+    G -->|Done| D
 ```
 
 ## From voice to a request
 
 After setup, the default launch preference starts listening with microphone permission. The dock shows levels from the microphone tap. Whisper reads 16 kHz mono audio, revises partial captions and marks an utterance final after a pause. On-device Apple Speech is available in Voice settings. Only final utterances can start work.
 
-When collapsed, the assistant waits for its name. “Hey Slippy” opens the panel for the next sentence. “Hey Slippy, I need to send a mail” submits the request in one turn. When expanded, the panel accepts direct follow-ups. Replies and review prompts are visual. The menu bar controls the listening session, and sleep suspends capture.
+When collapsed, the assistant waits for its name. “Hey Slippy” opens the panel for the next sentence. “Hey Slippy, I need to send a mail” submits the request in one turn. Opening the panel or saying the wake word starts a 15-second window for a request. After submission, further requests need a new wake word or a fresh opening. Stop and review commands remain available during a task. Replies and review prompts are visual. The menu bar controls the listening session, and sleep suspends capture.
 
 ## Who decides what
 
 | Layer | Responsibility |
 | --- | --- |
-| Decision model | Choose a reply, current-window controls or a workspace operation and its target. A single unambiguous match can skip the planner. If the fast router is unavailable, the selected profile performs this step. |
-| macOS discovery | Read standard app folders, running apps and registered handlers. Assign temporary IDs and collect categories, formats, URL schemes, defaults and available operations. |
-| Planner | Rank candidates using the request and goal. Ask the selected model once for ordered steps using up to 12 candidates. |
-| Validation | Bind IDs to the snapshot. Reject unavailable actions, duplicate steps, invalid arguments and sensitive searches. Review ambiguous quit or hide targets and searches that change the user's wording. |
+| macOS discovery | Collect app locations, running processes, registered handlers and metadata. Match explicit names and unambiguous short names from the request. |
+| Decision and planning | The selected model first sees the request alone. Only a positive task decision unlocks a second choice from the available actions and targets. A web search or playback task also selects the topic from the user’s own words. |
+| Validation | Resolve each selection against the same catalog. Reject unavailable or repeated steps, invented search text and sensitive queries. Review consequential edits before execution. |
 | Executor | Recheck the app and relevant handler or running process. Use native macOS APIs. For work inside an app, wait for the intended window and discover its actual Accessibility controls. |
 
 **Example** — For a draft, the planner can choose the current default handler for `mailto:`. The executor opens a blank draft. App names and installed providers can change without a code change. Registration metadata helps selection. It never grants permission to launch arbitrary links, run scripts or send mail.
 
-App discovery caches app locations for 60 seconds. It refreshes running apps and registered handlers for each request and can look up a named app through Launch Services. The model sees short metadata and IDs. Paths stay in the executor. A plan can end with one handoff into the selected app. Accessibility actions currently support pressing a control or replacing text. They require review except for explicit low-risk navigation. After an observed change the executor can inspect the window again. Repeated actions on unchanged screens stop the loop.
+App discovery caches app locations for 60 seconds. It refreshes running apps and registered handlers for each request through Launch Services. The model sees action labels and short metadata. Paths stay in the executor. The planner can select a single operation, a sequence of named app launches or a handoff to the selected app for further work. Mixed desktop workflows may still need separate requests. Accessibility actions currently support pressing a control or replacing text. They require review except for explicit low-risk navigation. After an observed change the executor can inspect the window again. Repeated actions on unchanged screens stop the loop.
 
 Window streaming is optional. The default is per-request context with permission. Conversation requests have no control candidates. The planner receives the request and app metadata independently of screenshots and OCR.
 
-A YouTube playback request opens search results in the default browser. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. Playback depends on the browser's autoplay policy.
+Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. Playback depends on the browser's autoplay policy.
 
 ## Permissions
 
 The guide remembers which Setup or Settings page started the request. It distinguishes opening System Settings from receiving access. While System Settings is frontmost, the guide samples only the requested permission. A successful grant returns to the original page. Returning manually also refreshes the status. A recent visit can resume once after a macOS-requested relaunch. Persisted visit data consists of the permission, return page, optional target bundle ID, time and whether Settings opened.
 
-App control checks the intended process on Macs with scoped permissions. Screen access can be verified by successful ScreenCaptureKit enumeration when the Core Graphics preflight remains negative. macOS makes the final decision for the running, signed copy.
+App control checks for system-wide trust first, then access to the intended process. Status refresh uses a passive screen capture check. Only an explicit Grant request invokes ScreenCaptureKit to request access. macOS makes the final decision for the running, signed copy.
 
 ## Code map
 
 | Start here | Responsibility |
 | --- | --- |
+| [RequestPlan.swift](../Sources/SlipstreamCore/RequestPlan.swift) | Available actions, structured model request and result validation |
 | [PermissionGuide.swift](../Sources/Slipstream/PermissionGuide.swift) | Guide, permission status and return navigation |
 | [AssistantState.swift](../Sources/Slipstream/AssistantState.swift) | Sessions, routing and cancellation |
 | [ActiveSpeechSession.swift](../Sources/Slipstream/ActiveSpeechSession.swift) and [LiveScreen.swift](../Sources/Slipstream/LiveScreen.swift) | Audio and window input |
@@ -66,6 +66,20 @@ App control checks the intended process on Macs with scoped permissions. Screen 
 ## Storage and privacy
 
 Model files and partial downloads reside under `~/Library/Application Support/Slipstream`. Short conversation context is held in memory only and clearable; no persistent chat history or telemetry is implemented. The local server binds to a private random loopback port. Screen/audio should not be attached unless the user wants them included. Screen content never grants authority to execute instructions. Do not use this early preview for sensitive or irreversible actions without independent verification.
+
+## Measuring understanding
+
+The [routing evaluation](../scripts/evaluate-routing.swift) submits fixed requests and an artificial inventory to a local Ollama server. It uses the same structured model input and result validation as the app. The test never opens apps, captures the display or records audio.
+
+With a profile installed in a local Ollama instance, run these commands from the repository root.
+
+```sh
+swiftc Sources/SlipstreamCore/*.swift scripts/evaluate-routing.swift -o /tmp/evaluate-routing
+/tmp/evaluate-routing qwen2.5:1.5b
+/tmp/evaluate-routing qwen2.5vl:3b
+```
+
+These measurements cover decision selection. Playback, physical microphone quality, macOS prompts and end-to-end latency need a Mac.
 
 ## Build and device verification
 

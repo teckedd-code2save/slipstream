@@ -74,8 +74,14 @@ public enum ActionGate {
         steps.contains { step in
             switch step.kind {
             case .quit, .hide:
-                return !Phrases.contains(request, [step.app]) &&
-                    !Phrases.contains(request, [String(step.app.split(separator: " ").last ?? step.app[...])])
+                // Naming an app in a question is insufficient authority to close it.
+                // This restricts unattended execution only. It never selects a tool.
+                let words = RequestWords.tokens(request)
+                let name = RequestWords.tokens(step.app)
+                guard let first = words.first, words.count > 1,
+                      first == step.kind.rawValue || (step.kind == .quit && first == "close") else { return true }
+                let target = words.dropFirst()
+                return !name.suffix(target.count).elementsEqual(target)
             case .search, .play:
                 if step.kind == .play && step.query.isEmpty { return false }
                 return request.range(of: step.query, options: .caseInsensitive) == nil

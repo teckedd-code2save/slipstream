@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'Sources/SlipstreamCore/RequestPlan.swift'
+      - 'Sources/SlipstreamCore/ToolIntent.swift'
+      - 'Sources/SlipstreamCore/WorkspacePlan.swift'
       - 'scripts/evaluate-routing.swift'
       - '.github/workflows/routing.yml'
 permissions:
