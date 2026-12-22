@@ -11,8 +11,9 @@ public struct InstalledTool: Equatable, Sendable {
     public let actions: [WorkspaceStep.Kind]
     public let defaults: [WorkspaceStep.Kind]
     public let media: [String]
+    public let category: String
     public init(id: String, name: String, bundleID: String, location: URL, pid: Int32?,
-                metadata: String, actions: [WorkspaceStep.Kind], defaults: [WorkspaceStep.Kind], media: [String] = []) {
+                metadata: String, actions: [WorkspaceStep.Kind], defaults: [WorkspaceStep.Kind], media: [String] = [], category: String = "") {
         self.id = id
         self.name = name
         self.bundleID = bundleID
@@ -22,6 +23,7 @@ public struct InstalledTool: Equatable, Sendable {
         self.actions = actions
         self.defaults = defaults
         self.media = media
+        self.category = category.isEmpty ? "uncategorized" : String(category.prefix(64))
     }
 
     public var descriptionForModel: [String: String] {

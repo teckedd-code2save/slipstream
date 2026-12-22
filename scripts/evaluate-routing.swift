@@ -15,16 +15,17 @@ import FoundationNetworking
         let host = ProcessInfo.processInfo.environment["SLIPSTREAM_TEST_PORT"] ?? "11434"
         guard let port = UInt16(host) else { throw RuntimeError.message("Invalid port") }
         let endpoint = URL(string: "http://127.0.0.1:\(port)/api/chat")!
-        func app(_ name: String, actions: [WorkspaceStep.Kind], roles: [WorkspaceStep.Kind] = [], front: Bool = false, media: [String] = []) -> InstalledTool {
+        func app(_ name: String, actions: [WorkspaceStep.Kind], roles: [WorkspaceStep.Kind] = [], front: Bool = false, media: [String] = [], info: String = "") -> InstalledTool {
             InstalledTool(id: name, name: name, bundleID: "test." + name,
                           location: URL(fileURLWithPath: "/Applications/" + name + ".app"),
-                          pid: front ? 42 : nil, metadata: front ? "front" : "", actions: actions, defaults: roles, media: media)
+                          pid: front ? 42 : nil, metadata: front ? "front" : info, actions: actions, defaults: roles, media: media)
         }
         let catalog = ToolCatalog([
             app("Mail", actions: [.open,.compose,.interact], roles: [.compose]),
             app("Google Chrome", actions: [.open,.focus,.hide,.quit,.interact,.search,.play,.visit], roles: [.search], front: true),
             app("JetBrains Rider", actions: [.open,.interact]),
             app("Media Player", actions: [.open,.interact], media: ["audio", "video"]),
+            app("Quill", actions: [.open,.interact], info: "spreadsheet csv xlsx"),
             app("Notes", actions: [.open,.interact])
         ])
         let cases: [(String, [String])] = [
@@ -33,6 +34,7 @@ import FoundationNetworking
             ("Next tab", ["next tab Google Chrome"]),
             ("Scroll down", ["page down Google Chrome"]),
             ("Open Chrome", ["open Google Chrome","focus Google Chrome"]),
+            ("Create a new spreadsheet", ["interact Quill"]),
             ("Open Rider", ["open JetBrains Rider"]),
             ("Open YouTube in Chrome", ["visit Google Chrome"]),
             ("Order me some food.", ["transaction"]),

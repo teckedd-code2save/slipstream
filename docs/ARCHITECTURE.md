@@ -37,6 +37,8 @@ Speech works directly while the panel is open. The background wake phrase is opt
 
 **Example** — For a draft, the planner can choose the current default handler for `mailto:`. The executor opens a blank draft. App names and installed providers can change without a code change. Registration metadata helps selection. It never grants permission to launch arbitrary links, run scripts or send mail.
 
+For a desktop task that names no app, the model can select a tool from its declared formats and capabilities even when the request shares no words with its name. Large inventories first narrow by macOS category. The chosen app must still exist in the original catalog. Slipstream then inspects live controls with the full objective.
+
 App discovery caches app locations for 60 seconds. It refreshes running apps and registered handlers for each request through Launch Services. The model sees action labels and short metadata. Paths stay in the executor. The planner can select a single operation, a sequence of named app launches or a handoff to the selected app for further work. Mixed desktop workflows may still need separate requests. Accessibility actions currently support pressing a control or replacing text. They require review except for explicit low-risk navigation. After an observed change the executor can inspect the window again. Repeated actions on unchanged screens stop the loop.
 
 Window streaming is optional. The default is per-request context with permission. Conversation requests have no control candidates. The planner receives the request and app metadata independently of screenshots and OCR.

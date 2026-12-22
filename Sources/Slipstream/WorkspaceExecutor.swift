@@ -99,7 +99,7 @@ import SlipstreamCore
                 hints.append(contentsOf: types.prefix(10))
                 let metadata = hints.joined(separator: " ")
                 tools.append(InstalledTool(id: "t\(tools.count)", name: name, bundleID: identifier,
-                    location: url, pid: pid, metadata: metadata, actions: actions, defaults: defaults, media: media))
+                    location: url, pid: pid, metadata: metadata, actions: actions, defaults: defaults, media: media, category: category))
             }
             return ToolCatalog(tools)
         }.value

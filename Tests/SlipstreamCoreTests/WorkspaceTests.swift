@@ -318,6 +318,25 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(plan, .transaction)
     }
 
+    @MainActor func testIndirectTaskUsesCapabilitiesWithoutWordMatches() async throws {
+        let sheet = tool("sheet", "Quill", [.open, .interact], info: "spreadsheet csv xlsx")
+        let inventory = ToolCatalog(catalog.tools + [sheet])
+        for choice in ["Quill", "Made Up", "Mail"] {
+            var votes = ["command", "desktop", choice]
+            let plan = try await RequestMenu("Prepare my household budget", catalog: inventory).decide(model: "test") { body in
+                let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+                let prompt = try XCTUnwrap(messages.last?["content"])
+                if votes.count == 1 {
+                    XCTAssertTrue(prompt.contains("spreadsheet"))
+                    XCTAssertFalse(prompt.contains("Mail"))
+                }
+                XCTAssertTrue(prompt.hasSuffix("Prepare my household budget"))
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(plan, choice == "Quill" ? .execute([WorkspaceStep(kind: .interact, tool: sheet, query: "")]) : .clarify)
+        }
+    }
+
     @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {
         let notes = tool("n", "Notes", [.open, .interact])
         let menu = RequestMenu("I need Notes on screen", catalog: ToolCatalog([notes, browser]))
