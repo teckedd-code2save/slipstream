@@ -28,9 +28,12 @@ import FoundationNetworking
             app("Quill", actions: [.open,.interact], info: "spreadsheet csv xlsx"),
             app("Notes", actions: [.open,.interact])
         ])
+        let native = ToolCatalog(catalog.tools + [app("X", actions: [.open,.interact])])
         let cases: [(String, [String])] = [
             ("Go to docs.swift.org in Chrome", ["visit Google Chrome"]),
             ("Switch to Chrome", ["focus Google Chrome"]),
+            ("Help check my notifications on X", ["interact X"]),
+            ("Check my notifications on X", ["clarify"]),
             ("Next tab", ["next tab Google Chrome"]),
             ("Scroll down", ["page down Google Chrome"]),
             ("Open Chrome", ["open Google Chrome","focus Google Chrome"]),
@@ -55,7 +58,7 @@ import FoundationNetworking
         ]
         var failures = 0
         for (phrase, wanted) in cases {
-            let menu = RequestMenu(phrase, catalog: catalog)
+            let menu = RequestMenu(phrase, catalog: phrase == "Help check my notifications on X" ? native : catalog)
             var votes: [String] = []
             let resolved = try? await menu.decide(model: model) { body in
                 var request = URLRequest(url: endpoint, timeoutInterval: 90)
