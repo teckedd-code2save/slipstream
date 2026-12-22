@@ -31,7 +31,7 @@ When collapsed, the assistant waits for its name. “Hey Slippy” opens the pan
 | Layer | Responsibility |
 | --- | --- |
 | macOS discovery | Collect app locations, running processes, registered handlers and metadata. Match explicit names and unambiguous short names from the request. |
-| Decision and planning | The selected model first sees the request alone. Only a positive task decision unlocks a second choice from the available actions and targets. A web search or playback task also selects the topic from the user’s own words. |
+| Decision and planning | The selected model first sees the request alone. After a positive task decision, an exact match to one complete action label can run directly. Other requests go back to the model for selection from available actions and targets. A web search or playback task also selects the topic from the user’s own words. |
 | Validation | Resolve each selection against the same catalog. Reject unavailable or repeated steps, invented search text and sensitive queries. Review consequential edits before execution. |
 | Executor | Recheck the app and relevant handler or running process. Use native macOS APIs. For work inside an app, wait for the intended window and discover its actual Accessibility controls. |
 

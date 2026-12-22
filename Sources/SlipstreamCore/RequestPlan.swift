@@ -138,6 +138,24 @@ public struct RequestMenu: Sendable {
             return action
         }
         if multiple && handlers.isEmpty { actions.append(combined) }
+        // A positive task that already names one complete offered action
+        // needs no second guess. Resolve the final name against this snapshot,
+        // including unambiguous short names. Never match a partial utterance.
+        let utterance = RequestWords.tokens(input)
+        let exact = actions.compactMap { label -> String? in
+            let key = labels[label] ?? label
+            guard let step = options[key], ![.search, .play].contains(step.kind) else { return nil }
+            let template = RequestWords.tokens(label)
+            let name = RequestWords.tokens(step.app)
+            guard !name.isEmpty, template.suffix(name.count).elementsEqual(name) else { return nil }
+            let prefix = template.dropLast(name.count)
+            guard !prefix.isEmpty, utterance.starts(with: prefix),
+                  catalog.named(utterance.dropFirst(prefix.count).joined(separator: " "))?.id == step.tool.id
+                else { return nil }
+            return key
+        }
+        if exact.count == 1, let key = exact.first { return try resolve([Selection(action: key)]) }
+
         let inventory = try JSONSerialization.data(withJSONObject: ["apps": context, "choices": actions], options: [.sortedKeys])
         let details = String(decoding: inventory, as: UTF8.self) + "\nRequest: "
         guard let choice = try await choose("""
