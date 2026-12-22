@@ -208,6 +208,19 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(RequestMenu.continuePlayback(request, reply: "Mail", catalog: available))
     }
 
+    func testOnlyBoundDestinationsAreExcludedFromTheTopic() throws {
+        for (phrase, action, topic) in [
+            ("Play rain on YouTube", "play Google Chrome", "rain"),
+            ("Search for concerts in Accra in Chrome", "search Google Chrome", "concerts in Accra"),
+            ("Search for concerts in Accra", "search Google Chrome", "concerts in Accra")
+        ] {
+            let raw = String(phrase.dropFirst(action.hasPrefix("play") ? 5 : 11))
+            let result = try RequestMenu(phrase, catalog: catalog).resolve([.init(action: action, text: raw)])
+            guard case .execute(let steps) = result else { return XCTFail(phrase) }
+            XCTAssertEqual(steps.first?.query, topic)
+        }
+    }
+
     func testPlayerEvidenceIsBoundToSelectedVideo() throws {
         let video = try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh123"))
         let other = try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh456"))

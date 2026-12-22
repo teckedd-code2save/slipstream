@@ -33,7 +33,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 
 - Run the same requests using Essential, Everyday and Advanced, where supported. Confirm that removing a legacy 0.5B model has no effect and inference stays on loopback.
 - Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. With the wake phrase required, collapse the panel and check that conversation is ignored.
-- With Chrome in front and a different browser set as default, request a song, a Swift tutorial and an explicit search. Verify which browser receives the request and inspect the query itself. Check a blocked autoplay and an inaccessible results page separately.
+- With Chrome in front and a different browser set as default, request a song, a Swift tutorial and an explicit search. Check the chosen player, then request a video on YouTube. Verify the search terms exclude the selected service. Check a blocked autoplay and an inaccessible results page separately.
 - With all-apps control already enabled, verify both Finder and another app. Reopen Slipstream Settings while screen permission is denied. Switching tabs and returning should never open another system prompt.
 - Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.
 - Say “Open Chrome, search for Swift concurrency, then open Rider”. Confirm the search is dispatched once and the editor opens. Try a missing app and check no steps run before app resolution finishes.

@@ -312,12 +312,13 @@ public struct RequestMenu: Sendable {
         }
 
         // The model can select a span of this request, never generate a URL or a new query.
-        let words = input.split(whereSeparator: \.isWhitespace)
+        let content = contentBeforeDestination(input, step: step)
+        let words = content.split(whereSeparator: \.isWhitespace)
         guard words.count > 1, words.count <= 48, input.utf8.count <= 1500 else { return .clarify }
         var spans = Set<String>()
         for i in words.indices {
             for j in i..<words.count where i != 0 || j != words.count - 1 {
-                spans.insert(String(input[words[i].startIndex..<words[j].endIndex]))
+                spans.insert(String(content[words[i].startIndex..<words[j].endIndex]))
             }
         }
         let query = try await choose("""
@@ -352,12 +353,29 @@ public struct RequestMenu: Sendable {
                 } else {
                     guard let literal = literalQuery(raw),
                           RequestWords.tokens(literal) != [step.kind.rawValue] else { return .clarify }
-                    query = literal
+                    query = contentBeforeDestination(literal, step: step)
+                    guard !query.isEmpty else { return .clarify }
                 }
             }
             plan.append(PlannedStep(kind: step.kind, toolID: step.tool.id, query: query, destination: step.destination))
         }
         return .execute(try catalog.bind(plan))
+    }
+
+    /// A destination already bound to this operation cannot also be a
+    /// trailing search argument. Keep unrelated names and topic words intact.
+    private func contentBeforeDestination(_ text: String, step: WorkspaceStep) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        for index in words.indices.reversed() where index > 0 && index + 1 < words.count {
+            guard ["on", "in", "using"].contains(words[index].lowercased()) else { continue }
+            let suffix = String(text[words[index + 1].startIndex...])
+                .lowercased().trimmingCharacters(in: .punctuationCharacters)
+            let service = step.destination == VideoDestination.host && VideoDestination.matchesName(suffix)
+            if service || catalog.named(suffix)?.id == step.tool.id {
+                return String(text[..<words[index].startIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return text
     }
 
     /// Keep the user's spelling and punctuation. A proposed paraphrase is
