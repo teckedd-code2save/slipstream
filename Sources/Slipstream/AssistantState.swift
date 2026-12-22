@@ -146,15 +146,9 @@ import SlipstreamCore
     @Published var activeListening = false
     @Published var activeTranscript = ""
     @Published var inputLevel = 0.0
-    @Published var hearingWake = false
     @Published var listeningStatus = ""
     var bubbleVisible = false
     var onWorkspaceComplete: (() -> Void)?
-    // An answer staying visible must not turn every subsequent conversation
-    // in the room into a fresh command.
-    var directedUntil = Date.distantPast
-    func expectSpeech() { directedUntil = Date().addingTimeInterval(15) }
-    private var expectingSpeech: Bool { bubbleVisible && Date() < directedUntil }
     var onShowBubble: (() -> Void)?
     private var activeSpeech: ActiveSpeechSession?
     private var listeningTask: Task<Void, Never>?
@@ -278,7 +272,7 @@ import SlipstreamCore
             defer {
                 if self.listeningID == id {
                     self.stopWindowFeed(); self.activeListening = false; self.activeSpeech = nil; self.listeningTask = nil
-                    self.inputLevel = 0; self.hearingWake = false
+                    self.inputLevel = 0
                     self.activeTranscript = ""; self.listeningStatus = ""
                 }
             }
@@ -309,14 +303,13 @@ import SlipstreamCore
                             if self.listeningStatus != value { self.listeningStatus = value }
                         }, partial: { [weak self] text in
                             guard let self, self.listeningID == id else { return }
-                            self.hearingWake = VoiceActivation.isWakeWord(text) || VoiceActivation.command(from: text) != nil
-                            if self.bubbleVisible && (self.expectingSpeech || self.hearingWake) && self.phase == "idle" && self.prompt.isEmpty {
+                            // Only mirror captions into an already-open panel; never pop it open on partials.
+                            if self.bubbleVisible && self.phase == "idle" && self.prompt.isEmpty {
                                 if !text.isEmpty && self.activeTranscript.isEmpty { self.response = "" }
                                 self.activeTranscript = text
                             }
                         }, utterance: { [weak self] text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
-                            self.hearingWake = false
                             self.handleUtterance(text)
                         })
                         break
@@ -344,26 +337,24 @@ import SlipstreamCore
         listeningID = UUID(); stopWindowFeed()
         listeningTask?.cancel(); listeningTask = nil
         activeSpeech?.stop(); activeSpeech = nil
-        inputLevel = 0; hearingWake = false
+        inputLevel = 0
         activeListening = false; activeTranscript = ""; listeningStatus = ""
     }
     private func handleUtterance(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        // Discard unaddressed background speech before updating captions.
-        if expectingSpeech && phase == "idle" && prompt.isEmpty { activeTranscript = clean }
-        // In the background, require the assistant's name to avoid ambient requests.
+        if phase == "idle" && prompt.isEmpty { activeTranscript = clean }
         if VoiceActivation.isWakeWord(clean) {
             if phase == "idle" {
                 onShowBubble?()
-                expectSpeech()
                 response = ""
                 activeTranscript = ""
             }
             return
         }
-        let addressed = VoiceActivation.command(from: clean)
-        guard let command = addressed ?? (bubbleVisible && (expectingSpeech || phase != "idle") ? clean : nil) else { return }
+        // Listening is explicit (started at launch or from the menu bar), so
+        // speech does not need a wake word. If one was spoken, strip it.
+        let command = VoiceActivation.command(from: clean) ?? clean
         let lower = command.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
         if lower == "stop listening" { stopActiveListening(); return }
         if ["stop", "cancel", "stop task", "cancel action"].contains(lower) { cancel(); response = "Stopped."; return }
@@ -387,7 +378,6 @@ import SlipstreamCore
         let token = UUID()
         generation = token
         phase = "thinking"
-        directedUntil = .distantPast
         activeTranscript = ""
         response = ""
         prompt = ""
@@ -412,7 +402,7 @@ import SlipstreamCore
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
                     return
                 case .clarify:
-                    response = "What would you like me to do?"
+                    response = "I can’t do that with the actions available on this Mac. I can open apps, search the web, draft an email, play a video, or help with the front window."
                     execution = nil
                     return
                 case .controls: controlAccess = true

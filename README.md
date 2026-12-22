@@ -26,7 +26,7 @@ A native, open-source, local-first AI assistant that understands your voice and 
 Slipstream brings a small, summonable glass assistant to macOS. No permanent dashboard, no account, no API key, and no cloud inference. The application combines native system capabilities with locally downloaded models.
 
 - **Local-first:** hardware-aware model setup, resumable downloads and model reuse across app updates.
-- **Voice** starts after setup with microphone permission. A top-center waveform follows the mic. Whisper transcribes speech locally and replies appear as text.
+- **Voice** starts after setup with microphone permission. Whisper transcribes speech locally and replies appear as text. A wake word is optional; no floating dock sits on screen.
 - **Live screen context:** opt-in window capture, incremental OCR and optional multimodal reasoning.
 - **App discovery** lets the local planner select installed apps using registered handlers, document formats, app categories and running state.
 - **Execution** checks the proposed actions against the current inventory and verifies live Accessibility targets before acting.
@@ -67,9 +67,9 @@ The model first decides if the utterance requests an action. It can choose playb
 1. Choose Apple Silicon or Intel on the [download page](https://slipstream-dun.vercel.app/#downloads). The [release list](https://github.com/teckedd-code2save/slipstream/releases) includes both DMGs and their checksums. Match the revision in the filename to the S menu after launch.
 2. Move Slipstream to Applications and open it. Requires macOS 14 or later.
 3. Choose the recommended local model, download and verify it, then grant only the permissions you want.
-4. Say **Hey Slippy** or use **Option + Space** to expand the dock.
+4. Use **Option + Space**, the menu bar item, or simply speak while listening — no wake word is required.
 
-GitHub preview DMGs use ad-hoc signatures. To distribute your own build, follow the [Developer ID and notarization guide](docs/SIGNING.md). Test microphone and window permissions on a physical Mac.
+GitHub preview DMGs use ad-hoc signatures, so Gatekeeper asks for confirmation and each preview rebuild can trigger macOS permission prompts again. For local testing, create a stable self-signed identity with `bash scripts/local-signing.sh` and build with `SLIPSTREAM_SIGN_IDENTITY="Slipstream Local Signing" bash scripts/package.sh`; grants then survive rebuilds. Public distribution still requires Developer ID signing and notarization — see the [signing guide](docs/SIGNING.md). Test microphone and window permissions on a physical Mac.
 
 ### Updating
 
@@ -92,12 +92,12 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `replace text in "Search" with "hello"` | Review the text replacement |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
+Web search is only offered when the request explicitly asks to search or look something up; web playback is only offered for explicit watch/play/listen requests. Generic tasks such as “order me something” are not rerouted to YouTube: Slipstream asks for clarification when no available action fits. Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
 
 ### Voice and window controls
 
-- Listening defaults on after setup with microphone permission. Say **“Hey Slippy”**, **“Slippy”**, **“Hey Slipstream”** or **“Slipstream”**, alone or followed by a request. The compact dock shows audio levels. Opening the panel gives you 15 seconds to start a request without a wake word. Speech submits after a pause. Say the wake word again for another request.
-- Say “confirm” or “cancel” for a pending action, or “stop” to interrupt. Use the menu bar to stop listening, and Settings → Voice to turn off listening on launch.
+- Listening defaults on after setup with microphone permission. There is no floating dock. Speak directly; a wake word is not required while listening. If you say **“Hey Slippy”**, **“Slippy”**, **“Hey Slipstream”** or **“Slipstream”**, it is stripped before the request is handled. Speech submits after a pause and the panel opens to show the request and reply.
+- Say “confirm” or “cancel” for a pending action, or “stop” to interrupt. Use the menu bar to stop listening, and Settings → Voice to turn off listening on launch. macOS shows its own orange microphone indicator while any app is using the mic.
 - Window context defaults on for voice and text when permission is available. Manage it in **Settings → Voice**. Turning it off stops any window stream. Continuous streaming remains opt-in.
 - The panel docks at the top center. Escape, the S mark or an outside click collapses it while listening continues.
 - Opening Settings keeps listening active. Speech appears in the pill as you talk. Use the S menu to pause listening.
@@ -124,7 +124,7 @@ These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above
 
 ## Build from source
 
-On macOS with Xcode command-line tools and CMake:
+On macOS with Xcode Command Line Tools and CMake:
 
 ```sh
 git clone https://github.com/teckedd-code2save/slipstream.git
@@ -133,7 +133,7 @@ swift test
 bash scripts/package.sh
 ```
 
-The package script downloads a pinned Ollama archive, builds whisper.cpp and creates a local DMG. Network access is required for packaging and first-run model downloads. GitHub Actions builds and tests separate Intel and Apple Silicon packages and publishes checksum-verified prereleases. See [contributing](CONTRIBUTING.md) for development workflow.
+The package script downloads a pinned Ollama archive, builds whisper.cpp from a verified commit and creates a local DMG. Network access is required for packaging and first-run model downloads. `swift test` requires a full Xcode installation because Command Line Tools alone do not include XCTest. GitHub Actions builds and tests separate Intel and Apple Silicon packages and publishes checksum-verified prereleases. See [contributing](CONTRIBUTING.md) for development workflow.
 
 ## Contributing
 

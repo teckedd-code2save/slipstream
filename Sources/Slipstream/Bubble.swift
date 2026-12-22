@@ -4,7 +4,11 @@ import AppKit
 private struct VoiceWave: View {
     let level: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var history = Array(repeating: 0.0, count: 6)
+    private var _history = State(initialValue: [Double](repeating: 0.0, count: 6))
+    private var history: [Double] {
+        get { _history.wrappedValue }
+        nonmutating set { _history.wrappedValue = newValue }
+    }
     private func bar(_ index: Int) -> some View {
         let distance: Int = Swift.abs(index - 5)
         let amplitude: Double = reduceMotion ? 0.0 : history[distance]
@@ -29,27 +33,6 @@ private struct VoiceWave: View {
         .animation(reduceMotion ? nil : Animation.easeOut(duration: 0.09), value: history)
         .onChange(of: level) { _, sample in update(sample) }
         .accessibilityHidden(true)
-    }
-}
-
-/// This panel never takes focus or enables unaddressed commands.
-struct ListeningDock: View {
-    @ObservedObject var state: AssistantState
-    let expand: () -> Void
-    var body: some View {
-        Button(action: expand) {
-            HStack(spacing: 12) {
-                SlipstreamMark().fill(lavender).frame(width: 19, height: 19)
-                VoiceWave(level: state.inputLevel)
-                Circle().fill(state.hearingWake ? Color.mint : Color.orange).frame(width: 6, height: 6)
-            }
-            .padding(.horizontal, 15).frame(height: 36)
-            .background(Color.black.opacity(0.92), in: Capsule())
-            .overlay(Capsule().strokeBorder(lavender.opacity(state.hearingWake ? 0.9 : 0.3)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Slipstream listening. Open assistant")
-        .help(state.listeningStatus + " · Say Hey Slippy")
     }
 }
 

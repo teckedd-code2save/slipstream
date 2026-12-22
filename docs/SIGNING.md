@@ -1,6 +1,17 @@
 # Sign and notarize Slipstream on your Mac
 
-GitHub preview builds use ad-hoc signing. For distribution outside the Mac App Store, use your own Developer ID Application certificate and let Apple notarize the disk image. This requires Apple Developer Program access. A local self-signed certificate won't give Gatekeeper a trusted developer identity.
+GitHub preview builds use ad-hoc signing. For distribution outside the Mac App Store, use your own Developer ID Application certificate and let Apple notarize the disk image. This requires Apple Developer Program access. A local self-signed certificate won't give Gatekeeper a trusted developer identity, but it solves repeated testing prompts (see below).
+
+## Local development builds
+
+Ad-hoc signatures change on every build, so macOS treats each rebuild as a new app and asks for Microphone, Screen Recording and Accessibility again. A stable local identity keeps those grants attached across rebuilds.
+
+```sh
+bash scripts/local-signing.sh
+SLIPSTREAM_SIGN_IDENTITY='Slipstream Local Signing' bash scripts/package.sh
+```
+
+The first command creates a self-signed code-signing certificate and imports it into your login keychain (no Apple Developer account needed). The second signs the app, bundled runtimes and DMG with that identity. Locally built apps are not quarantined and open normally. If you copy or download a locally signed build and Gatekeeper blocks it, mark the certificate as trusted in Keychain Access (login → certificate → Get Info → Trust → Always Trust, which asks for your administrator password) or choose Open Anyway once. Never use this identity for public releases; other Macs will not trust it.
 
 ## One-time setup
 
@@ -26,7 +37,7 @@ bash scripts/package.sh
 
 The script signs the bundled runtimes and app with hardened runtime and secure timestamps. It signs the DMG, submits it to Apple, attaches the ticket, checks Gatekeeper and generates the checksum in `dist/`. Only distribute the final DMG after the command succeeds. If Apple rejects the upload, inspect the report with `xcrun notarytool log SUBMISSION_ID --keychain-profile slipstream-notary`.
 
-Running the script with only the identity signs locally. Without either variable it builds an ad-hoc preview. Neither mode submits anything to Apple.
+Running the script with only the identity signs locally. Use `Developer ID Application: …` for release signing; a local self-signed identity skips secure timestamps and is only for this Mac. Without either variable it builds an ad-hoc preview. Neither mode submits anything to Apple.
 
 ## Permissions after upgrading
 

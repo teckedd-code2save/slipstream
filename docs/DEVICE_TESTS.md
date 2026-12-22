@@ -12,8 +12,8 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Confirm no model request is sent outside loopback, and model downloads are the only intended external requests.
 
 ## Window interaction regression (physical Mac)
-- After setup, check for a compact top-center dock when listening. Click it or use the shortcut and verify the panel expands below the menu bar.
-- Speak softly and loudly. Check that the waveform follows the input, settles on silence and respects Reduce Motion. Verify placement after switching displays.
+- After setup, verify there is no floating top-center dock while listening; only the menu bar icon shows the session. Use the shortcut or say a request and verify the panel appears below the menu bar.
+- Speak softly and loudly. Check that the waveform follows the input in the open panel, settles on silence and respects Reduce Motion. Verify placement after switching displays.
 - Escape, the S mark and repeated hotkey dismiss the bubble; clicking any other app or switching apps dismisses it without swallowing the click.
 - Open Settings or Setup while the bubble is visible: the bubble disappears, settings controls and tabs respond, and closing/minimizing does not resurrect it.
 - Open and dismiss expanded responses; check no large invisible panel intercepts clicks beneath the glass.
@@ -29,7 +29,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 
 ## Voice, routing and workspace actions
 
-- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without manual review. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination.
+- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without manual review. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination. Ask “Order me something to eat” and verify no browser, YouTube or unrelated action runs.
 
 - Run the same requests using Essential, Everyday and Advanced, where supported. Confirm that removing a legacy 0.5B model has no effect and inference stays on loopback.
 - Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. Leave a reply visible and check that background conversation does not submit a second request.

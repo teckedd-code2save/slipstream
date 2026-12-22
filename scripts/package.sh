@@ -8,7 +8,9 @@ RUNTIME="$APP/Contents/Resources/Runtime"
 WHISPER_RUNTIME="$RUNTIME/whisper"
 SIGN_IDENTITY="${SLIPSTREAM_SIGN_IDENTITY:--}"
 NOTARY_PROFILE="${SLIPSTREAM_NOTARY_PROFILE:-}"
-if [[ -n "$NOTARY_PROFILE" && "$SIGN_IDENTITY" == "-" ]]; then
+DEVELOPER_ID=0
+if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then DEVELOPER_ID=1; fi
+if [[ -n "$NOTARY_PROFILE" && "$DEVELOPER_ID" != 1 ]]; then
   echo "Notarization requires a Developer ID Application identity." >&2
   exit 1
 fi
@@ -37,7 +39,10 @@ fi
 lipo "$OLLAMA" -verify_arch "$ARCH"
 # Build a native resident Whisper worker, with embedded Metal shaders on arm64.
 WHISPER_VERSION=v1.8.3
+WHISPER_COMMIT=2eeeba56e9edd762b4b38467bab96c2517163158
 git clone --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp.git .runtime/whisper
+# Tags are mutable; verify the archive resolves to the reviewed commit.
+test "$(git -C .runtime/whisper rev-parse HEAD)" = "$WHISPER_COMMIT"
 cp scripts/whisper-stream.cpp .runtime/whisper/
 cat >>.runtime/whisper/CMakeLists.txt <<'CMAKE'
 
@@ -64,10 +69,20 @@ sign_code() {
   if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --sign - "$1"
   elif [[ "$1" == "$APP" ]]; then
-    codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" \
-      --entitlements Resources/Slipstream.entitlements "$APP"
+    if [[ "$DEVELOPER_ID" == 1 ]]; then
+      codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" \
+        --entitlements Resources/Slipstream.entitlements "$APP"
+    else
+      # Self-signed local identity: stable permissions across rebuilds, no timestamp.
+      codesign --force --timestamp=none --options runtime --sign "$SIGN_IDENTITY" \
+        --entitlements Resources/Slipstream.entitlements "$APP"
+    fi
   else
-    codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$1"
+    if [[ "$DEVELOPER_ID" == 1 ]]; then
+      codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$1"
+    else
+      codesign --force --timestamp=none --options runtime --sign "$SIGN_IDENTITY" "$1"
+    fi
   fi
 }
 while IFS= read -r -d '' f; do
@@ -117,7 +132,11 @@ for attempt in 1 2 3; do
   sleep "$((attempt * 5))"
 done
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
-  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+  if [[ "$DEVELOPER_ID" == 1 ]]; then
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+  else
+    codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$DMG"
+  fi
   codesign --verify --strict "$DMG"
 fi
 if [[ -n "$NOTARY_PROFILE" ]]; then

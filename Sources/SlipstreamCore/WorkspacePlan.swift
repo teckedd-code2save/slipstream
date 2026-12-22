@@ -101,7 +101,7 @@ public enum ActionGate {
                 guard !step.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       step.query.utf8.count <= 1500, step.query.rangeOfCharacter(from: .controlCharacters) == nil,
                       step.searchURL != nil else { return .block("Provide a short, single-line web search.") }
-                if Phrases.contains(step.query, ["password","passcode","secret","private key","api key","apikey","token","bearer"]) || ["sk-","ghp_"].contains(where: { step.query.lowercased().contains($0) }) {
+                if SecretFilter.blocks(step.query) {
                     return .block("Remove sensitive information before searching the web.")
                 }
             } else if !step.query.isEmpty { return .block("Unexpected arguments for an application action.") }
@@ -118,6 +118,28 @@ public enum ActionGate {
         if proposal.action == .press, ["back","forward","next tab","previous tab","zoom in","zoom out"].contains(name),
            ["click " + name,"press " + name,"go " + name].contains(direct) { return .allow }
         return .confirm
+    }
+}
+
+private enum SecretFilter {
+    // Multi-word indicators are matched on word boundaries; opaque credentials
+    // use shapes so ordinary words such as "token ring" or "secret garden" pass.
+    private static let phrases = [
+        "password", "passcode", "passphrase", "private key", "api key", "apikey", "api_key",
+        "api token", "access token", "auth token", "bearer token", "refresh token", "session token",
+        "access key", "secret key", "client secret", "secret_access_key", "aws_secret",
+        "seed phrase", "recovery phrase", "mnemonic", "credit card", "card number", "cvv", "cvc",
+        "ssn", "social security", "one time code", "authorization:", "bearer ", "session cookie"
+    ]
+    // sk-…, GitHub, Slack, Stripe-style keys, AWS access keys, Google API keys and JWTs.
+    private static let shapes = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|github_pat_[a-z0-9_]{10,}|xox[baprs]-[a-z0-9-]{8,}|(?:akia|asia)[0-9a-z]{16}|aiza[0-9a-z_-]{20,}|eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,})"#)
+    static func blocks(_ query: String) -> Bool {
+        if Phrases.contains(query, phrases) { return true }
+        let lower = query.lowercased()
+        if lower.contains("-----begin") { return true }
+        let range = NSRange(lower.startIndex..., in: lower)
+        return shapes.firstMatch(in: lower, range: range) != nil
     }
 }
 

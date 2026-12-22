@@ -46,7 +46,13 @@ enum Access: String, CaseIterable, Identifiable {
         return Desktop.attribute(target, kAXRoleAttribute) != nil
     }
 
-    @MainActor static var screenKitAuthorized = false
+    @MainActor private static var screenKitAuthorizedUntil = Date.distantPast
+    // ScreenCaptureKit may confirm access before the legacy preflight does. Keep
+    // that confirmation brief so a later revoked permission cannot look sticky.
+    @MainActor static var screenKitAuthorized: Bool {
+        get { Date() < screenKitAuthorizedUntil }
+        set { screenKitAuthorizedUntil = newValue ? Date().addingTimeInterval(20) : .distantPast }
+    }
     // ScreenCaptureKit enumeration can display a consent sheet. Only a Grant click may initiate it.
     @MainActor private static func requestScreen() async {
         if CGPreflightScreenCaptureAccess() { screenKitAuthorized = false; return }
@@ -115,7 +121,7 @@ struct DesktopContext {
     let image: Data?
     var candidates: [DecisionCandidate] { targets.map { .init(id: $0.id, kind: $0.kind, label: $0.label) } }
 }
-@MainActor enum Desktop {
+enum Desktop {
     static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var raw: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, key as CFString, &raw) == .success ? raw : nil
@@ -139,7 +145,7 @@ struct DesktopContext {
     }
     /// Follow a public video link only in the focused browser's requested results.
     /// No DOM scripting, simulated keystrokes or model-generated URLs.
-    static func openVideo(in browser: URL, query: String, allowControl: Bool) async throws -> String {
+    @MainActor static func openVideo(in browser: URL, query: String, allowControl: Bool) async throws -> String {
         let fallback = "Video results opened. Select a video to play."
         guard allowControl else { return fallback }
         var expected: pid_t?
@@ -201,14 +207,31 @@ struct DesktopContext {
         return nil
     }
 
+    @MainActor
     static func collect(pid: pid_t, withVision: Bool, includeScreen: Bool, allowScreen: Bool, allowAX: Bool, liveObservation: ScreenObservation? = nil) async throws -> DesktopContext {
         guard includeScreen else { return DesktopContext(text: "Screen context not enabled by user.", targets: [], image: nil) }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, pid != ProcessInfo.processInfo.processIdentifier else {
             throw RuntimeError.message("No other application is focused. Switch to the application you want to use.")
         }
-        var rows: [String] = ["Application: \(app.localizedName ?? "Unknown")"]
-        var targets: [DesktopTarget] = []
         let allowed = allowAX && Access.canControl(pid)
+        let screenAllowed = allowScreen && Access.screen.granted
+        let appName = app.localizedName ?? "Unknown"
+        let (context, captureFailed) = try await Task.detached(priority: .userInitiated) {
+            try await gather(pid: pid, appName: appName, withVision: withVision, allowAX: allowAX,
+                             allowed: allowed, allowScreen: allowScreen, screenAllowed: screenAllowed,
+                             liveObservation: liveObservation)
+        }.value
+        if captureFailed { Access.screenKitAuthorized = false }
+        return context
+    }
+
+    // Accessibility traversal, screenshot capture and OCR all stay off the main
+    // thread; only permission checks and UI updates run on the main actor.
+    private static func gather(pid: pid_t, appName: String, withVision: Bool, allowAX: Bool, allowed: Bool,
+                               allowScreen: Bool, screenAllowed: Bool,
+                               liveObservation: ScreenObservation?) async throws -> (DesktopContext, Bool) {
+        var rows: [String] = ["Application: \(appName)"]
+        var targets: [DesktopTarget] = []
         let window = allowed ? focusedWindow(pid) : nil
         if !allowAX { rows.append("Accessibility is disabled in Slipstream.") }
         else if !allowed { rows.append("Accessibility permission not granted; computer actions unavailable until granted in System Settings.") }
@@ -230,20 +253,20 @@ struct DesktopContext {
                     if !value.isEmpty { rows.append("Text: \(value.prefix(180))") }
                 }
                 if canAct {
-                var actions: CFArray?
-                AXUIElementCopyActionNames(node, &actions)
-                let enabled = (attribute(node, kAXEnabledAttribute) as? Bool) ?? true
-                var settable: DarwinBoolean = false
-                AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable)
-                let kind: ActionKind? = enabled && textRoles.contains(role) && settable.boolValue ? .setText :
-                    enabled && pressRoles.contains(role) && (actions as? [String] ?? []).contains(kAXPressAction) ? .press : nil
-                if let kind, !label.isEmpty {
-                    let id = targets.count + 1
-                    targets.append(DesktopTarget(id: id, element: node, kind: kind, label: String(label.prefix(160)), pid: pid, window: window))
-                    let selected = (attribute(node, kAXSelectedAttribute) as? Bool).map { " selected=\($0)" } ?? ""
-                    let checked = role == "AXCheckBox" ? " value=\(attribute(node, kAXValueAttribute) as? NSNumber ?? 0)" : ""
-                    rows.append("Target \(id) [\(kind.rawValue)]: \(label.prefix(160))\(selected)\(checked)")
-                }
+                    var actions: CFArray?
+                    AXUIElementCopyActionNames(node, &actions)
+                    let enabled = (attribute(node, kAXEnabledAttribute) as? Bool) ?? true
+                    var settable: DarwinBoolean = false
+                    AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable)
+                    let kind: ActionKind? = enabled && textRoles.contains(role) && settable.boolValue ? .setText :
+                        enabled && pressRoles.contains(role) && (actions as? [String] ?? []).contains(kAXPressAction) ? .press : nil
+                    if let kind, !label.isEmpty {
+                        let id = targets.count + 1
+                        targets.append(DesktopTarget(id: id, element: node, kind: kind, label: String(label.prefix(160)), pid: pid, window: window))
+                        let selected = (attribute(node, kAXSelectedAttribute) as? Bool).map { " selected=\($0)" } ?? ""
+                        let checked = role == "AXCheckBox" ? " value=\(attribute(node, kAXValueAttribute) as? NSNumber ?? 0)" : ""
+                        rows.append("Target \(id) [\(kind.rawValue)]: \(label.prefix(160))\(selected)\(checked)")
+                    }
                 }
                 for child in (attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []) { visit(child, depth: depth + 1) }
             }
@@ -252,34 +275,38 @@ struct DesktopContext {
         }
         if allowed && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
         var png: Data?
-        if allowScreen && Access.screen.granted {
+        var captureFailed = false
+        if screenAllowed {
             do {
-            let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? ""
-            if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
-               Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
-                rows.append("OCR: \(liveObservation.text)")
-                return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil)
-            }
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
-            let title = window.map { string($0, kAXTitleAttribute) } ?? ""
-            let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
-            if matches.count == 1, let candidate = matches.first {
-                let config = SCStreamConfiguration()
-                let scale = min(1, 1280 / max(1, candidate.frame.width))
-                config.width = max(1, Int(candidate.frame.width * scale))
-                config.height = max(1, Int(candidate.frame.height * scale)); config.showsCursor = false
-                let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: candidate), configuration: config)
-                let ocr = VNRecognizeTextRequest(); ocr.recognitionLevel = .fast
-                try VNImageRequestHandler(cgImage: image).perform([ocr])
-                let recognized = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                rows.append("OCR: \(recognized.prefix(6000))")
-                if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
-            } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
+                let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? ""
+                if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
+                   Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
+                    rows.append("OCR: \(liveObservation.text)")
+                    return (DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil), false)
+                }
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+                let title = window.map { string($0, kAXTitleAttribute) } ?? ""
+                let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
+                if matches.count == 1, let candidate = matches.first {
+                    let config = SCStreamConfiguration()
+                    let scale = min(1, 1280 / max(1, candidate.frame.width))
+                    config.width = max(1, Int(candidate.frame.width * scale))
+                    config.height = max(1, Int(candidate.frame.height * scale)); config.showsCursor = false
+                    let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: candidate), configuration: config)
+                    let ocr = VNRecognizeTextRequest(); ocr.recognitionLevel = .fast
+                    try VNImageRequestHandler(cgImage: image).perform([ocr])
+                    let recognized = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                    rows.append("OCR: \(recognized.prefix(6000))")
+                    if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
+                } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
             } catch is CancellationError { throw CancellationError() }
-            catch { Access.screenKitAuthorized = false; rows.append("Window capture unavailable; using accessible controls only.") }
+            catch {
+                captureFailed = true
+                rows.append("Window capture unavailable; using accessible controls only.")
+            }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }
-        return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
+        return (DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png), captureFailed)
     }
     static func isStillValid(_ target: DesktopTarget) -> Bool {
         let role = string(target.element, kAXRoleAttribute)
@@ -288,7 +315,7 @@ struct DesktopContext {
         let label = targetLabel(target.element)
         return String(label.prefix(160)) == target.label
     }
-    static func execute(_ target: DesktopTarget, proposal: Proposal) throws -> ActionEvidence {
+    @MainActor static func execute(_ target: DesktopTarget, proposal: Proposal) throws -> ActionEvidence {
         guard Access.canControl(target.pid),
               let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated,
               let currentWindow = focusedWindow(target.pid), CFEqual(currentWindow, target.window),

@@ -170,4 +170,66 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertFalse(task.canPropose(action,label:"Next",scene:scene))
         }
     }
+
+    func testGenericOrderDoesNotOfferBrowserActions() throws {
+        let menu = RequestMenu("Order me something to eat", catalog: catalog)
+        XCTAssertFalse(menu.choices.contains("play Google Chrome"))
+        XCTAssertFalse(menu.choices.contains("search Google Chrome"))
+        XCTAssertFalse(menu.choices.contains("visit Google Chrome"))
+        XCTAssertFalse(menu.choices.contains("current window"))
+        XCTAssertEqual(try menu.resolve([.init(action: "play Google Chrome", text: "something")]), .clarify)
+    }
+
+    func testExplicitIntentOffersOnlyMatchingWebActions() {
+        let search = RequestMenu("Search for red pandas", catalog: catalog)
+        XCTAssertTrue(search.choices.contains("search Google Chrome"))
+        XCTAssertFalse(search.choices.contains("play Google Chrome"))
+        let play = RequestMenu("Play me a jazz mix", catalog: catalog)
+        XCTAssertTrue(play.choices.contains("play Google Chrome"))
+        XCTAssertFalse(play.choices.contains("search Google Chrome"))
+        XCTAssertTrue(RequestMenu("What's on my screen?", catalog: catalog).choices.contains("current window"))
+    }
+
+    @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {
+        let notes = tool("n", "Notes", [.open, .interact])
+        let menu = RequestMenu("Please open Notes", catalog: ToolCatalog([notes, browser]))
+        var calls = 0
+        let plan = try await menu.decide(model: "test") { body in
+            calls += 1
+            if calls == 1 { return Data(#"{"choice":"command"}"#.utf8) }
+            let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+            let request = try XCTUnwrap(messages.last?["content"])
+            let format = try XCTUnwrap(body["format"] as? [String: Any])
+            let properties = try XCTUnwrap(format["properties"] as? [String: Any])
+            let field = try XCTUnwrap(properties["choice"] as? [String: Any])
+            let labels = try XCTUnwrap(field["enum"] as? [String])
+            XCTAssertTrue(labels.contains("open Notes"))
+            XCTAssertTrue(labels.contains("clarify"))
+            XCTAssertTrue(request.contains("Please open Notes"))
+            return Data(#"{"choice":"open Notes"}"#.utf8)
+        }
+        XCTAssertEqual(plan, .execute([WorkspaceStep(kind: .open, tool: notes, query: "")]))
+    }
+
+    func testLiteralQueryRejectsBareVerbAndAcceptsTopic() throws {
+        let menu = RequestMenu("Search Chrome", catalog: catalog)
+        XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: "Search")]), .clarify)
+        guard case .execute(let steps) = try menu.resolve([.init(action: "search Google Chrome", text: "Chrome")])
+            else { return XCTFail("Expected the literal topic") }
+        XCTAssertEqual(steps.first?.query, "Chrome")
+    }
+
+    func testSensitiveQueryShapesWithoutCommonWordFalsePositives() throws {
+        let browser = tool("t3", "Star Browser", [.quit, .search, .open])
+        let catalog = ToolCatalog([browser])
+        for query in ["AKIAIOSFODNN7EXAMPLE", "sk-1234567890abcdef", "ghp_1234567890abcdef",
+                      "hello eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"] {
+            let steps = try catalog.bind([.init(kind: .search, toolID: "t3", query: query)])
+            if case .block = ActionGate.workspace(steps, inferred: false) {} else { XCTFail("Expected block for \(query)") }
+        }
+        for query in ["token ring", "secret garden"] {
+            let steps = try catalog.bind([.init(kind: .search, toolID: "t3", query: query)])
+            XCTAssertEqual(ActionGate.workspace(steps, inferred: false), .allow)
+        }
+    }
 }

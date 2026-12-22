@@ -25,7 +25,6 @@ final class BubblePanel: NSPanel {
     let state = AssistantState()
     var statusItem: NSStatusItem?
     var panel: BubblePanel?
-    private var dock: NSPanel?
     private lazy var guide = PermissionGuide(state: state) { [weak self] destination in
         guard let self else { return }
         if destination == .setup {
@@ -75,7 +74,7 @@ final class BubblePanel: NSPanel {
         menu.addItem(.separator())
         for (title,action,key) in [("Open Slipstream",#selector(toggleBubble),""),
             ("Settings…",#selector(showSettings),","),("Set up local models…",#selector(showSetup),""),
-            ("Start active listening",#selector(toggleListening),""),
+            ("Start listening",#selector(toggleListening),""),
             ("Clear conversation",#selector(clearConversation),""),
             ("Stop current task",#selector(stopTask),""),
             ("Quit Slipstream",#selector(quit),"q")] {
@@ -86,8 +85,7 @@ final class BubblePanel: NSPanel {
         state.$activeListening.combineLatest(state.$streamingWindow).sink { [weak self] enabled, streaming in
             Task { @MainActor in
                 guard let self else { return }
-                self.updateDock()
-                self.listeningItem?.title = enabled ? "Stop active listening" : "Start active listening"
+                self.listeningItem?.title = enabled ? "Stop listening" : "Start listening"
                 self.statusItem?.button?.toolTip = streaming ? "Slipstream — microphone and window stream active" : enabled ? "Slipstream — microphone session active" : "Slipstream"
             }
         }.store(in:&cancellables)
@@ -187,33 +185,11 @@ final class BubblePanel: NSPanel {
             state.cancel(); state.response = ""; state.prompt = ""
         }
         panel?.orderOut(nil)
-        updateDock()
-    }
-    private func updateDock() {
-        guard state.activeListening, !state.bubbleVisible, suspended.isEmpty else {
-            dock?.orderOut(nil)
-            return
-        }
-        if dock == nil {
-            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 150, height: 38),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hidesOnDeactivate = false
-            p.level = .floating
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in self?.showBubble() })
-            dock = p
-        }
-        layoutPanels()
-        dock?.orderFrontRegardless()
     }
     @objc private func screenChanged(_ notification: Notification) { layoutPanels() }
     private func layoutPanels() {
-        guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
-        for window in [dock, panel].compactMap({ $0 }) {
-            window.setFrameTopLeftPoint(NSPoint(x: round(frame.midX - window.frame.width / 2), y: frame.maxY - 4))
-        }
+        guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame, let panel else { return }
+        panel.setFrameTopLeftPoint(NSPoint(x: round(frame.midX - panel.frame.width / 2), y: frame.maxY - 4))
     }
     private func startOutsideMonitoring() {
         stopOutsideMonitoring()
@@ -242,8 +218,6 @@ final class BubblePanel: NSPanel {
     func showBubble() {
         if panel?.isVisible == true { return }
         state.bubbleVisible = true
-        state.expectSpeech()
-        dock?.orderOut(nil)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {
             let p = BubblePanel(contentRect:NSRect(x:0,y:0,width:344,height:52),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)

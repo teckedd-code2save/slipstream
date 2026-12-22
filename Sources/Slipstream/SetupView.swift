@@ -7,7 +7,11 @@ struct SetupView: View {
         get { state.setupPage }
         nonmutating set { state.setupPage = newValue }
     }
-    @State private var custom = false
+    private var _custom = State(initialValue: false)
+    private var custom: Bool {
+        get { _custom.wrappedValue }
+        nonmutating set { _custom.wrappedValue = newValue }
+    }
     private let steps = ["Welcome","Your Mac","Set up","Permissions","Ready"]
     var body: some View {
         HStack(spacing: 0) {
@@ -84,7 +88,7 @@ struct SetupView: View {
                     case 3:
                         SectionTitle(title:"Permissions",subtitle:"Allow only the capabilities you want to use.")
                         GlassGroup { PermissionRows(state:state) }
-                        Toggle("Listen on launch for “Hey Slippy” with microphone access", isOn: $state.listenOnLaunch)
+                        Toggle("Listen on launch with microphone access (no wake word needed)", isOn: $state.listenOnLaunch)
                             .toggleStyle(.switch).tint(lavender)
                         Text("You can change these later in Settings. macOS controls system permission grants.").font(.caption).foregroundStyle(.secondary)
                         Spacer()

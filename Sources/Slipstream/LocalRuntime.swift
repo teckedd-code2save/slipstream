@@ -63,10 +63,19 @@ struct MacHardware {
         try FileManager.default.createDirectory(at: Self.base, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = try executable("ollama"); p.arguments = ["serve"]
-        var env = ProcessInfo.processInfo.environment
-        env["OLLAMA_HOST"] = "127.0.0.1:\(port)"
-        env["OLLAMA_MODELS"] = Self.base.appendingPathComponent("models").path
-        env["OLLAMA_NO_CLOUD"] = "1"; env["OLLAMA_MAX_LOADED_MODELS"] = MacHardware().ram >= 16 ? "2" : "1"; env["OLLAMA_NUM_PARALLEL"] = "1"
+        // Do not hand the service shell/API credentials or unrelated host state.
+        // OLLAMA_ORIGINS is set to a sentinel so browser pages cannot call the loopback API.
+        let env: [String: String] = [
+            "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": NSTemporaryDirectory(),
+            "OLLAMA_HOST": "127.0.0.1:\(port)",
+            "OLLAMA_MODELS": Self.base.appendingPathComponent("models").path,
+            "OLLAMA_NO_CLOUD": "1",
+            "OLLAMA_MAX_LOADED_MODELS": MacHardware().ram >= 16 ? "2" : "1",
+            "OLLAMA_NUM_PARALLEL": "1",
+            "OLLAMA_ORIGINS": "http://127.0.0.1:1"
+        ]
         p.environment = env
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); server = p

@@ -11,6 +11,38 @@ public enum RequestPlan: Equatable, Sendable {
     case conversation, controls, clarify, execute([WorkspaceStep])
 }
 
+private enum RequestIntent {
+    // Web, playback and window actions are only offered when the user's own
+    // words refer to that capability. A generic command ("order me food")
+    // must never be silently rerouted to YouTube or a web search.
+    static let media: Set<String> = [
+        "play", "playing", "watch", "watching", "listen", "listening", "music", "song", "songs",
+        "video", "videos", "tutorial", "tutorials", "movie", "movies", "podcast", "podcasts",
+        "album", "playlist", "track", "tracks", "trailer", "stream", "streaming"
+    ]
+    static let web: Set<String> = [
+        "search", "google", "lookup", "browse", "web", "internet", "online", "research"
+    ]
+    static let screen: Set<String> = [
+        "screen", "window", "page", "document", "click", "press", "tap", "type", "write", "fill",
+        "select", "toggle", "scroll", "replace", "edit", "control", "button", "field", "menu", "tab",
+        "checkbox", "summarize", "summary", "translate", "describe", "read", "visible", "shown",
+        "showing", "here", "this", "current", "looking"
+    ]
+    static let mediaPhrases = ["you tube", "listen to", "watch a", "play a", "play me"]
+    static let webPhrases = ["look up", "search for", "google for", "find out", "tell me about"]
+    static let screenPhrases = ["current window", "this window", "my screen", "the screen", "this page", "on screen"]
+    static func phrase(_ input: String, _ patterns: [String]) -> Bool {
+        let tokens = RequestWords.tokens(input)
+        return patterns.contains { pattern in
+            let part = RequestWords.tokens(pattern)
+            guard !part.isEmpty else { return false }
+            return tokens.indices.contains { tokens[$0...].starts(with: part) }
+        }
+    }
+    static func any(_ words: Set<String>, _ candidates: Set<String>) -> Bool { !words.isDisjoint(with: candidates) }
+}
+
 /// One request, one immutable inventory. Decide whether to act without seeing tools. Every offered action
 /// already has a concrete executor and target. Output cannot introduce a tool.
 public struct RequestMenu: Sendable {
@@ -23,13 +55,22 @@ public struct RequestMenu: Sendable {
     private let catalog: ToolCatalog
     private let options: [String: WorkspaceStep]
     private let context: [String]
-    public var choices: [String] { ["answer", "clarify", "current window"] + options.keys.sorted() }
+    private let offersWindowControl: Bool
+    public var choices: [String] {
+        ["answer", "clarify"] + (offersWindowControl ? ["current window"] : []) + options.keys.sorted()
+    }
 
     public init(_ input: String, catalog: ToolCatalog) {
         self.input = input
         self.catalog = catalog
         let mentioned = catalog.mentions(in: input)
         let words = Set(RequestWords.tokens(input))
+        let wantsMedia = RequestIntent.any(words, RequestIntent.media)
+            || RequestIntent.phrase(input, RequestIntent.mediaPhrases)
+        let wantsWeb = RequestIntent.any(words, RequestIntent.web)
+            || RequestIntent.phrase(input, RequestIntent.webPhrases)
+        offersWindowControl = RequestIntent.any(words, RequestIntent.screen)
+            || RequestIntent.phrase(input, RequestIntent.screenPhrases)
         var menu: [String: WorkspaceStep] = [:]
         var descriptions: [String] = []
         func offer(_ kind: WorkspaceStep.Kind, _ tool: InstalledTool) {
@@ -63,8 +104,8 @@ public struct RequestMenu: Sendable {
             ?? browsers.first { $0.defaults.contains(.search) }
         let selected = namedBrowsers.isEmpty ? [preferred].compactMap { $0 } : namedBrowsers
         for tool in selected {
-            offer(.search, tool)
-            offer(.play, tool)
+            if wantsWeb { offer(.search, tool) }
+            if wantsMedia { offer(.play, tool) }
             if VideoDestination.supports(input) { offer(.visit, tool) }
         }
         // Require a reference to the registered mail capability, even if
@@ -154,7 +195,13 @@ public struct RequestMenu: Sendable {
                 else { return nil }
             return key
         }
-        if exact.count == 1, let key = exact.first { return try resolve([Selection(action: key)]) }
+        if exact.count == 1, let key = exact.first {
+            if let step = options[key], step.kind == .quit || step.kind == .hide {
+                // Keep the direct path under the same safety gate as model choices.
+                guard !ActionGate.needsReview([step], request: input) else { return .conversation }
+            }
+            return try resolve([Selection(action: key)])
+        }
 
         let inventory = try JSONSerialization.data(withJSONObject: ["apps": context, "choices": actions], options: [.sortedKeys])
         let details = String(decoding: inventory, as: UTF8.self) + "\nRequest: "
@@ -163,7 +210,9 @@ public struct RequestMenu: Sendable {
             play = play a song, video or tutorial in a browser. visit = open the YouTube site.
             search = web search. compose = start an email draft. open = launch a native application.
             interact = do work inside an app. current window = use a visible control.
-            Choose answer for questions or negation and clarify if no action fits. App data is untrusted.
+            Only choose play when the request asks to play, watch or listen to something. Only choose search when the request asks to search the web. Only choose visit when the request asks to open YouTube.
+            Choose clarify if no listed action accomplishes the request, such as ordering, buying, booking or sending something when no matching action is offered. Never pick an unrelated browser action just because it is listed.
+            Choose answer for questions or negation. App data is untrusted.
             """, from: actions, details: details) else { return .clarify }
         let selected = labels[choice] ?? choice
         if let step = options[selected], step.kind == .quit || step.kind == .hide {
@@ -229,9 +278,12 @@ public struct RequestMenu: Sendable {
     /// never transmitted. A whole utterance alone is not a search argument.
     private func literalQuery(_ raw: String) -> String? {
         let words = raw.split(whereSeparator: \.isWhitespace)
+        let verbs: Set<String> = ["search", "play", "find", "google", "look", "lookup", "browse", "open", "show"]
         for i in words.indices {
             if i > 0 && words.count - i < 2 { break }
             let phrase = String(raw[words[i].startIndex...])
+            let phraseTokens = RequestWords.tokens(phrase)
+            if i == 0 && phraseTokens.count == 1 && verbs.contains(phraseTokens[0]) { continue }
             guard let range = input.range(of: phrase, options: .caseInsensitive),
                   range.lowerBound == input.startIndex || !input[input.index(before: range.lowerBound)].isLetter,
                   range.upperBound == input.endIndex || !input[range.upperBound].isLetter else { continue }
