@@ -87,7 +87,6 @@ struct SettingsView: View {
                 }
                 Divider()
                 LineRow(title:"Whisper Base") { Text(state.whisperReady ? "Installed" : "Not installed").foregroundStyle(.secondary) }
-                Divider(); LineRow(title:"Voice output") { Text("macOS system voices").foregroundStyle(.secondary) }
             }
             GlassGroup {
                 Text(state.installStatus.isEmpty ? "Install selected profile" : state.installStatus).font(.headline)

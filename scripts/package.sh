@@ -6,6 +6,14 @@ OUT="$PWD/dist"
 APP="$OUT/Slipstream.app"
 RUNTIME="$APP/Contents/Resources/Runtime"
 WHISPER_RUNTIME="$RUNTIME/whisper"
+SIGN_IDENTITY="${SLIPSTREAM_SIGN_IDENTITY:--}"
+NOTARY_PROFILE="${SLIPSTREAM_NOTARY_PROFILE:-}"
+if [[ -n "$NOTARY_PROFILE" && "$SIGN_IDENTITY" == "-" ]]; then
+  echo "Notarization requires a Developer ID Application identity." >&2
+  exit 1
+fi
+# Keep repeat builds independent of earlier downloads and signatures.
+rm -rf "$APP" "$OUT/dmg-stage" "$OUT/Slipstream.iconset" .runtime/whisper .runtime/whisper-build
 mkdir -p "$APP/Contents/MacOS" "$RUNTIME" "$WHISPER_RUNTIME" .runtime
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Slipstream"
@@ -48,13 +56,23 @@ curl --fail --location --retry 3 "https://raw.githubusercontent.com/ollama/ollam
 cp LICENSE "$APP/Contents/Resources/Licenses/Slipstream.txt"
 swift scripts/icon.swift "$OUT"
 iconutil -c icns "$OUT/Slipstream.iconset" -o "$APP/Contents/Resources/Slipstream.icns"
-# Use a persistent signing identity when provisioned. Preview runners use ad hoc signing.
-SIGN_IDENTITY="${SLIPSTREAM_SIGN_IDENTITY:--}"
-# Preserve upstream framework layouts and sign nested Mach-O files before the outer app.
+sign_code() {
+  if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    codesign --force --sign - "$1"
+  elif [[ "$1" == "$APP" ]]; then
+    codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" \
+      --entitlements Resources/Slipstream.entitlements "$APP"
+  else
+    codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$1"
+  fi
+}
 while IFS= read -r -d '' f; do
-  if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign "$SIGN_IDENTITY" "$f"; fi
+  if file -b "$f" | grep -q 'Mach-O'; then sign_code "$f"; fi
 done < <(find "$RUNTIME" -type f -print0)
-codesign --force --sign "$SIGN_IDENTITY" "$APP"
+while IFS= read -r -d '' framework; do
+  sign_code "$framework"
+done < <(find "$RUNTIME" -depth -type d -name '*.framework' -print0)
+sign_code "$APP"
 codesign --verify --deep --strict "$APP"
 lipo "$APP/Contents/MacOS/Slipstream" -verify_arch "$ARCH"
 "$OLLAMA" --version
@@ -93,5 +111,16 @@ for attempt in 1 2 3; do
   rm -f "$DMG"
   sleep "$((attempt * 5))"
 done
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+  codesign --verify --strict "$DMG"
+fi
+if [[ -n "$NOTARY_PROFILE" ]]; then
+  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+  spctl --assess --type execute --verbose=2 "$APP"
+fi
 hdiutil verify "$DMG"
 (cd "$OUT" && shasum -a 256 "Slipstream-macos-$ARCH.dmg" > "Slipstream-macos-$ARCH.sha256")

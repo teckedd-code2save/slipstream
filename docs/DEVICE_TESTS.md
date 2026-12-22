@@ -12,22 +12,25 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Confirm no model request is sent outside loopback, and model downloads are the only intended external requests.
 
 ## Window interaction regression (physical Mac)
-- Starting an already-configured app leaves only the menu bar item; shortcut or menu opens the bubble.
-- Drag the flowing S logo and verify the bubble moves without changing input focus elsewhere.
+- After setup, check for a compact top-center dock when listening. Click it or use the shortcut and verify the panel expands below the menu bar.
+- Speak softly and loudly. Check that the waveform follows the input, settles on silence and respects Reduce Motion. Verify placement after switching displays.
 - Escape, the close button and repeated hotkey dismiss the bubble; clicking any other app or switching apps dismisses it without swallowing the click.
 - Open Settings or Setup while the bubble is visible: the bubble disappears, settings controls and tabs respond, and closing/minimizing does not resurrect it.
 - Open and dismiss expanded responses; check no large invisible panel intercepts clicks beneath the glass.
-- Verify clicking within the bubble (typing, microphone, confirm) does not trigger outside-dismissal, and dismissing an active task cancels pending actions/perception.
+- Click inside the expanded panel to type or confirm. Check that no microphone playback or stop buttons appear and that replies stay silent.
 
 ## Voice, routing and workspace actions
 
 - Install the fast decision model in Models. Test with and without it and check no network requests are made for inference.
 - Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.
 - Say “Open Chrome, search for Swift concurrency, then open Rider”. Confirm the search is dispatched once and the editor opens. Try a missing app and check no steps run before app resolution finishes.
-- Test switching, hiding and quitting an IDE with unsaved work. Confirm that direct quits do not ask again and inferred plans require approval. Verify the normal save dialog, no forced exit and no continuation while quit is unverified.
+- Quit a named browser, then try an ambiguous quit request. Check that ambiguous targets require review and unsaved work gets the normal save dialog.
 - During model inference say “stop”. Verify delayed model responses never execute and a fresh request still works.
 - Check a unique Back button, duplicate Back controls, sensitive fields, model-generated plans, app switching during a pending edit and cancellation from the menu.
 - With window context attached, say “Open Notes, then click New Note”. Switch away before Notes gains focus. Confirm that the second step cannot land in another app. Repeat without changing focus and verify the confirmation.
 - Ask “How do I click Send?” while a real Send button is visible. Confirm the request produces only an answer.
 
-- Launch with setup finished and microphone access granted. Verify the microphone indicator appears without a bubble. Speak an unaddressed command, then “Hey Slippy, open Chrome”. Only the addressed command should run. Repeat with the startup toggle off and with microphone permission denied. Verify manual stop persists until restart and that sleep ends capture.
+- Launch with microphone permission undecided and verify the first request. Relaunch with access granted. Try “Hey Slippy”, pause, then speak a command. Try “Hey Slipstream, open Calendar” in one breath. Check that a collapsed dock ignores unaddressed speech. Repeat after sleep and wake, with the startup toggle off and with permission denied.
+
+- Change the default mail client and ask for a draft again. Verify the new client receives a blank draft. Install a new editor and try its name and supported document type without restarting Slipstream.
+- For a notarized DMG, validate the stapled ticket and test a downloaded copy on another Mac. Check updates signed with the same Developer ID.
