@@ -74,7 +74,7 @@ import SlipstreamCore
                     actions += [.focus, .hide]
                     if identifier != "com.apple.finder" { actions.append(.quit) }
                 }
-                if browsers.contains(url) || url == browser { actions += [.search, .play, .visit] }
+                if browsers.contains(url) || url == browser { actions += [.search, .play, .visit, .inspectSite] }
                 if mailers.contains(url) || url == mail { actions.append(.compose) }
                 if url == browser { defaults.append(.search) }
                 if url == mail { defaults.append(.compose) }
@@ -114,7 +114,7 @@ import SlipstreamCore
               let exe = bundle.executableURL, FileManager.default.isExecutableFile(atPath: exe.path) else {
             throw RuntimeError.message("The selected app changed. Ask again.")
         }
-        if step.kind == .search || step.kind == .play || step.kind == .visit || step.kind == .compose {
+        if step.kind == .inspectSite || step.kind == .search || step.kind == .play || step.kind == .visit || step.kind == .compose {
             let resource = step.kind == .compose ? draft : web
             guard workspace.urlForApplication(toOpen: resource)?.resolvingSymlinksInPath() == url || workspace.urlsForApplications(toOpen: resource).contains(where: { $0.resolvingSymlinksInPath() == url }) else {
                 throw RuntimeError.message("The selected app no longer handles this request.")
@@ -143,13 +143,13 @@ import SlipstreamCore
             let name = url.deletingPathExtension().lastPathComponent
             do {
                 switch step.kind {
-                case .compose, .search, .play, .open, .interact, .visit:
+                case .compose, .search, .play, .open, .interact, .visit, .inspectSite:
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
                     if let link = step.kind == .compose ? draft : step.searchURL {
                         let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("The selected app exited.") }
-                        if step.kind == .visit {
+                        if step.kind == .visit || step.kind == .inspectSite {
                             results.append("Opened " + (link.host ?? link.absoluteString) + " in " + name + ".")
                             continue
                         }

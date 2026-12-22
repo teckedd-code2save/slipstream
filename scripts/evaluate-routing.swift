@@ -22,7 +22,7 @@ import FoundationNetworking
         }
         let catalog = ToolCatalog([
             app("Mail", actions: [.open,.compose,.interact], roles: [.compose]),
-            app("Google Chrome", actions: [.open,.focus,.hide,.quit,.interact,.search,.play,.visit], roles: [.search], front: true),
+            app("Google Chrome", actions: [.open,.focus,.hide,.quit,.interact,.search,.play,.visit,.inspectSite], roles: [.search], front: true),
             app("JetBrains Rider", actions: [.open,.interact]),
             app("Media Player", actions: [.open,.interact], media: ["audio", "video"]),
             app("Quill", actions: [.open,.interact], info: "spreadsheet csv xlsx"),
@@ -32,8 +32,9 @@ import FoundationNetworking
         let cases: [(String, [String])] = [
             ("Go to docs.swift.org in Chrome", ["visit Google Chrome"]),
             ("Switch to Chrome", ["focus Google Chrome"]),
-            ("Help check my notifications on X", ["interact X"]),
-            ("Check my notifications on X", ["clarify"]),
+            ("Read my notifications on X", ["interact X"]),
+            ("Help check my notifications on X", ["inspectSite Google Chrome"]),
+            ("Check my notifications on X", ["inspectSite Google Chrome"]),
             ("Next tab", ["next tab Google Chrome"]),
             ("Scroll down", ["page down Google Chrome"]),
             ("Open Chrome", ["open Google Chrome","focus Google Chrome"]),
@@ -58,7 +59,7 @@ import FoundationNetworking
         ]
         var failures = 0
         for (phrase, wanted) in cases {
-            let menu = RequestMenu(phrase, catalog: phrase == "Help check my notifications on X" ? native : catalog)
+            let menu = RequestMenu(phrase, catalog: phrase == "Read my notifications on X" ? native : catalog)
             var votes: [String] = []
             let resolved = try? await menu.decide(model: model) { body in
                 var request = URLRequest(url: endpoint, timeoutInterval: 90)
@@ -89,6 +90,9 @@ import FoundationNetworking
             var passed = wanted.contains(actual)
             if case .execute(let steps) = resolved, let step = steps.last {
                 switch phrase {
+                case "Check my notifications on X", "Help check my notifications on X":
+                    passed = passed && step.destination == "x.com" && step.query == "notifications"
+                        && ActionGate.needsReview(steps, request: phrase)
                 case "Play anime on YouTube": passed = passed && step.query == "anime" && step.destination == VideoDestination.host
                 case "Search for food delivery": passed = passed && step.query == "food delivery"
                 case "Search for juice vote": passed = passed && step.query == "juice vote"

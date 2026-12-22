@@ -234,6 +234,85 @@ enum Desktop {
         return nil
     }
 
+    // Look only in the requested web origin. Never use a generated path,
+    // page script, credentials or a global keyboard event for account reads.
+    @MainActor static func readSection(browser: URL, host: String, section: String) async throws -> String {
+        let deadline = Date().addingTimeInterval(12)
+        var navigated = false
+        var expected: pid_t?
+        var lastText = ""
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: 350_000_000)
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.bundleURL?.resolvingSymlinksInPath() == browser else {
+                if expected != nil { throw CancellationError() }
+                continue
+            }
+            let pid = app.processIdentifier
+            guard expected == nil || expected == pid, Access.canControl(pid) else {
+                throw RuntimeError.message("Allow control of the selected browser to read the page.")
+            }
+            expected = pid
+            guard let window = focusedWindow(pid),
+                  let page = await readPage(window: window, host: host, section: section) else { continue }
+            try Task.checkCancellation()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let current = focusedWindow(pid), CFEqual(window, current), Access.canControl(pid),
+                  let url = address(page.area, "AXURL") ?? address(window, "AXDocument"),
+                  url == page.url, address(window, "AXDocument").map({ $0 == url }) ?? true else { continue }
+            if SiteSection.matches(url, host: host, section: section) {
+                if !page.text.isEmpty && lastText == page.text { return page.text }
+                lastText = page.text
+            } else if !navigated, let link = page.link, let target = address(link, "AXURL"),
+                      target.query == nil, target.fragment == nil,
+                      SiteSection.matches(target, host: host, section: section) {
+                navigated = true
+                guard AXUIElementPerformAction(link, kAXPressAction as CFString) == .success else { break }
+            }
+        }
+        throw RuntimeError.message("I couldn’t verify “" + section + "” on " + host + ". Check that you’re signed in and the page is visible.")
+    }
+
+    private struct WebPage {
+        let area: AXUIElement
+        let url: URL
+        var link: AXUIElement?
+        var text: String = ""
+    }
+    private static func readPage(window: AXUIElement, host: String, section: String) async -> WebPage? {
+        let deadline = Date().addingTimeInterval(1.3)
+        var stack: [(AXUIElement, Bool)] = [(window, false)]
+        var result: WebPage?
+        var reading = false
+        var visited = 0
+        while let (node, inside) = stack.popLast(), visited < 1600, Date() < deadline {
+            if Task.isCancelled { return nil }
+            visited += 1
+            let role = string(node, kAXRoleAttribute)
+            var within = inside
+            if role == "AXWebArea" {
+                guard result == nil, !inside, let url = address(node, "AXURL") ?? address(window, "AXDocument"),
+                      SiteSection.matches(url, host: host) else { continue }
+                result = WebPage(area: node, url: url)
+                within = true
+                reading = SiteSection.matches(url, host: host, section: section)
+            } else if inside && reading && role == "AXStaticText" {
+                let text = string(node, kAXValueAttribute)
+                if !text.isEmpty { result?.text += String(text.prefix(300)) + "\n" }
+                if (result?.text.count ?? 0) >= 4500 { break }
+            } else if inside && !reading && role == "AXLink", let link = address(node, "AXURL"),
+                      link.query == nil, link.fragment == nil,
+                      SiteSection.matches(link, host: host, section: section),
+                      targetLabel(node).localizedCaseInsensitiveContains(section) {
+                result?.link = node
+                break
+            }
+            let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            for child in children.prefix(300).reversed() { stack.append((child, within)) }
+        }
+        return result
+    }
+
     private static func findVideo(window: AXUIElement, pid: pid_t, query: String) async -> URL? {
         let document = address(window, "AXDocument")
         let deadline = Date().addingTimeInterval(0.55)

@@ -169,25 +169,69 @@ public struct RequestMenu: Sendable {
 
         // Infer the end state from the entire utterance before exposing any
         // handlers. A topic shared by several tools is not evidence of intent.
-        let goal = try await choose("""
+        var goal = try await choose("""
             Identify the outcome requested, independent of any apps or earlier activity.
             playback means start watching or listening. search means show information or results.
             transaction means arrange an order, payment, purchase or reservation.
-            draft means compose an email. desktop means launch, navigate or use software.
+            draft means compose an email only. desktop means use software, create files or launch apps.
+            account means read a personal section of a named service. Never use public search for personal account data.
             Use other when none fits. Classify the task, not its subject.
-            """, from: ["playback", "search", "transaction", "draft", "desktop", "other"], examples: [
+            """, from: ["playback", "search", "transaction", "draft", "desktop", "account", "other"], examples: [
                 ("Show me reviews of a new laptop", "search"),
                 ("Buy a new laptop", "transaction"),
                 ("Watch a review of the new laptop", "playback"),
                 ("Start my editor", "desktop"),
+                ("Create a new document", "desktop"),
+                ("Check my messages on the community forum", "account"),
+                ("Show my recent orders on the shopping site", "account"),
+                ("Make a monthly budget in a new workbook", "desktop"),
                 ("Write an email to my colleague", "draft"),
                 ("Get a pizza delivered", "transaction"),
                 ("Look up a jazz album", "search"),
                 ("Put on a jazz album", "playback"),
                 ("Reserve a table for two", "transaction")
             ])
+        if goal == "search" {
+            let scope = try await choose("""
+                Would public web results be appropriate, or does the user want data from their own account?
+                For private activity on a named service choose account. Use clarify if uncertain.
+                """, from: ["public", "account", "clarify"], examples: [
+                    ("Search for dinner options", "public"), ("Read my recent alerts on the forum", "account"),
+                    ("Look up an author", "public"), ("Show my inbox on the social network", "account")
+                ])
+            guard scope == "public" || scope == "account" else { return .clarify }
+            if scope == "account" { goal = "account" }
+        }
         let capability: WorkspaceStep.Kind?
         switch goal {
+        case "account":
+            let native = apps.filter { $0.actions.contains(.interact) && !$0.actions.contains(.visit) }
+            if native.count == 1, let tool = native.first {
+                return .execute(try catalog.bind([PlannedStep(kind: .interact, toolID: tool.id, query: "")]))
+            }
+            let browsers = options.values.filter { $0.kind == .search && $0.tool.actions.contains(.inspectSite) }
+            guard native.isEmpty, browsers.count == 1, let browser = browsers.first?.tool else { return .clarify }
+            // Account lookups never become public search queries. Only a host
+            // and a literal section can leave the planner, never a guessed path.
+            let schema: [String: Any] = ["type": "object", "properties": [
+                "host": ["type": "string"], "section": ["type": "string"]],
+                "required": ["host", "section"], "additionalProperties": false]
+            let instructions = """
+                Extract the official website host of the service named in the request and the page section the user wants to read.
+                Use the current canonical domain only, without www, scheme, path or query. Use an empty string if unknown.
+                Copy the section exactly from the original words, excluding pronouns and service name.
+                Example: Read my issues on GitHub -> {"host":"github.com","section":"issues"}.
+                """
+            let result = try await send(["model": model, "stream": false, "format": schema, "keep_alive": "15m",
+                "options": ["temperature": 0, "num_predict": 96, "num_ctx": 4096],
+                "messages": [["role":"system", "content": instructions], ["role":"user", "content":input]]])
+            try Task.checkCancellation()
+            let fields = try JSONDecoder().decode([String:String].self, from: result)
+            guard let host = fields["host"]?.lowercased(), WebOrigin.url(host) != nil,
+                  let section = fields["section"]?.lowercased(), !section.isEmpty,
+                  (" " + RequestWords.tokens(input).joined(separator: " ") + " ").contains(" " + section + " ") else { return .clarify }
+            let step = PlannedStep(kind: .inspectSite, toolID: browser.id, query: section, destination: host)
+            return .execute(try catalog.bind([step]))
         case "transaction":
             // Neither a topic nor a hallucinated classification authorizes an order.
             let purpose = try await choose("Is the user asking to place an order, buy, pay or book something? Questions about how to do something are not orders.",

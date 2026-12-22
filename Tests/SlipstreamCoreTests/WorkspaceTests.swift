@@ -11,7 +11,7 @@ final class WorkspaceTests: XCTestCase {
     private var browser: InstalledTool {
         InstalledTool(id: "b", name: "Google Chrome", bundleID: "test.Chrome",
             location: URL(fileURLWithPath: "/Applications/Google Chrome.app"), pid: 12,
-            metadata: "front", actions: [.open, .focus, .quit, .visit, .search, .play], defaults: [.search])
+            metadata: "front", actions: [.open, .focus, .quit, .visit, .search, .play, .inspectSite], defaults: [.search])
     }
 
     private var catalog: ToolCatalog {
@@ -149,7 +149,7 @@ final class WorkspaceTests: XCTestCase {
 
     @MainActor func testSameTopicDifferentGoal() async throws {
         for (goal, kind) in [("playback", WorkspaceStep.Kind.play), ("search", .search)] {
-            var votes = ["command", goal, "anime."]
+            var votes = ["command", goal] + (goal == "search" ? ["public"] : []) + ["anime."]
             let result = try await RequestMenu("Show me on YouTube anime.", catalog: catalog).decide(model: "test") { _ in
                 guard !votes.isEmpty else { throw RuntimeError.message("Unexpected vote") }
                 return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
@@ -218,6 +218,26 @@ final class WorkspaceTests: XCTestCase {
             let result = try RequestMenu(phrase, catalog: catalog).resolve([.init(action: action, text: raw)])
             guard case .execute(let steps) = result else { return XCTFail(phrase) }
             XCTAssertEqual(steps.first?.query, topic)
+        }
+    }
+
+    @MainActor func testPersonalSectionsRequireBoundOriginAndLiteralSection() async throws {
+        let input = "Help check my notifications on X"
+        var responses = [#"{"choice":"command"}"#, #"{"choice":"search"}"#, #"{"choice":"account"}"#,
+                         #"{"host":"x.com","section":"notifications"}"#]
+        let result = try await RequestMenu(input, catalog: catalog).decide(model: "test") { _ in
+            Data(responses.removeFirst().utf8)
+        }
+        guard case .execute(let steps) = result else { return XCTFail() }
+        XCTAssertEqual(steps.first?.kind, .inspectSite)
+        XCTAssertEqual(steps.first?.searchURL?.absoluteString, "https://x.com/")
+        XCTAssertTrue(ActionGate.needsReview(steps, request: input))
+        XCTAssertEqual(ActionGate.workspace(steps, inferred: true), .confirm)
+        for address in ["https://x.com/notifications", "https://www.x.com/notifications"] {
+            XCTAssertTrue(SiteSection.matches(try XCTUnwrap(URL(string: address)), host: "x.com", section: "notifications"))
+        }
+        for address in ["https://x.com/messages", "https://x.com.evil.org/notifications", "https://x.com/login", "http://x.com/notifications"] {
+            XCTAssertFalse(SiteSection.matches(try XCTUnwrap(URL(string: address)), host: "x.com", section: "notifications"))
         }
     }
 

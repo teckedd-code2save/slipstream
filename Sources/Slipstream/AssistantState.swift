@@ -487,7 +487,7 @@ import SlipstreamCore
     private func runWorkspace(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool, token: UUID) async throws {
         try Task.checkCancellation()
         guard generation == token, let task = execution else { return }
-        if steps.last?.kind == .interact && (!includeScreen || !useAccessibility) {
+        if (steps.last?.kind == .interact || steps.last?.kind == .inspectSite) && (!includeScreen || !useAccessibility) {
             throw RuntimeError.message("Enable window context and Accessibility to work inside the selected app.")
         }
         switch ActionGate.workspace(steps, inferred: inferred) {
@@ -505,6 +505,20 @@ import SlipstreamCore
         }
         try Task.checkCancellation()
         guard generation == token else { return }
+        if let step = steps.last, step.kind == .inspectSite, let host = step.destination {
+            routingStatus = "Reading " + step.query
+            let content = try await Desktop.readSection(browser: result.destination, host: host, section: step.query)
+            try Task.checkCancellation()
+            guard generation == token else { return }
+            let request = DecisionRequest(objective: task.objective + "\nSummarize only what the visible section shows. Say if entries are missing.",
+                context: content, image: nil, candidates: [], allowsControls: false)
+            let reply = try await runtime.propose(model: profile.model, decision: request)
+            try Task.checkCancellation()
+            guard generation == token else { return }
+            response = reply.text
+            execution = nil
+            return
+        }
         if let last = steps.last, last.kind == .play {
             routingStatus = "Finding a video"
             let report = try await Desktop.openVideo(in: result.destination, query: last.query,

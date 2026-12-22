@@ -14,7 +14,7 @@ public struct PlannedStep: Decodable, Sendable {
 }
 
 public struct WorkspaceStep: Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, compose, interact, play, visit }
+    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, compose, interact, play, visit, inspectSite }
     public let kind: Kind
     public let tool: InstalledTool
     public let query: String
@@ -27,6 +27,7 @@ public struct WorkspaceStep: Equatable, Sendable {
     }
     public var app: String { tool.name }
     public var summary: String {
+        if kind == .inspectSite { return "Read “" + query + "” on https://" + (destination ?? "") + " in " + app }
         if kind == .visit { return "Open " + (destination ?? "") + " in " + app }
         if kind == .play { return "Find a video in " + app + (query.isEmpty ? "" : " · " + query) }
         if kind == .compose { return "Open a blank draft in \(app)" }
@@ -35,7 +36,7 @@ public struct WorkspaceStep: Equatable, Sendable {
         return "\(kind.rawValue.capitalized) \(app)"
     }
     public var searchURL: URL? {
-        if kind == .visit { return destination.flatMap(WebOrigin.url) }
+        if kind == .visit || kind == .inspectSite { return destination.flatMap(WebOrigin.url) }
         if kind == .play { return destination == VideoDestination.host ? VideoDestination.results(query) : nil }
         guard kind == .search, !query.isEmpty else { return nil }
         var url = URLComponents(string: "https://www.google.com/search")
@@ -46,7 +47,7 @@ public struct WorkspaceStep: Equatable, Sendable {
     }
 }
 
-/// A directly requested site. Only HTTPS origins, no model-generated host,
+/// A directly requested or reviewed HTTPS origin. No
 /// credentials, paths, query parameters, IP literals or alternate schemes.
 enum WebOrigin {
     static func url(_ host: String) -> URL? {
@@ -59,6 +60,16 @@ enum WebOrigin {
                   label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
               }) else { return nil }
         return URL(string: "https://" + host + "/")
+    }
+}
+
+public enum SiteSection {
+    public static func matches(_ url: URL, host: String, section: String? = nil) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              let domain = url.host?.lowercased(), domain == host || domain == "www." + host else { return false }
+        guard let section else { return true }
+        let path = RequestWords.tokens(url.lastPathComponent)
+        return !path.isEmpty && path == RequestWords.tokens(section)
     }
 }
 
@@ -116,6 +127,11 @@ public enum ActionGate {
     public static func needsReview(_ steps: [WorkspaceStep], request: String) -> Bool {
         steps.contains { step in
             switch step.kind {
+            case .inspectSite:
+                guard let host = step.destination else { return true }
+                return !request.lowercased().split(whereSeparator: \.isWhitespace).contains {
+                    $0.trimmingCharacters(in: .punctuationCharacters) == host
+                }
             case .quit, .hide:
                 // Naming an app in a question is insufficient authority to close it.
                 // This restricts unattended execution only. It never selects a tool.
@@ -138,6 +154,13 @@ public enum ActionGate {
         for step in steps {
             guard step.tool.actions.contains(step.kind), !step.app.isEmpty else {
                 return .block("Unavailable app action.")
+            }
+            if step.kind == .inspectSite {
+                guard steps.count == 1, step.searchURL != nil, !step.query.isEmpty, step.query.count <= 64,
+                      step.query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " }) else {
+                    return .block("Missing website or section.")
+                }
+                continue
             }
             if step.kind == .visit || step.kind == .play {
                 guard step.destination != nil, step.searchURL != nil,
