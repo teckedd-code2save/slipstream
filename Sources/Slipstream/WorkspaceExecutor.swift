@@ -6,7 +6,36 @@ import SlipstreamCore
     private static let web = URL(string: "https://example.org/")!
     private static let draft = URL(string: "mailto:")!
 
-    static func discover() async throws -> ToolCatalog {
+    private static var cachedRoots: (Date, Set<URL>)?
+    private static var scan: Task<Set<URL>, Never>?
+
+    // Reuse only paths. Capabilities, running PIDs, defaults and executables
+    // are re-read on every turn, including immediately before execution.
+    static func applicationLocations() async -> Set<URL> {
+        if let (stamp, paths) = cachedRoots, Date().timeIntervalSince(stamp) < 60 { return paths }
+        if let scan { return await scan.value }
+        let job = Task.detached(priority: .utility) { () -> Set<URL> in
+            var locations = Set<URL>()
+            let fm = FileManager.default
+            let roots = fm.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask, .systemDomainMask])
+                + [URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: "/System/Library/CoreServices")]
+            for root in Set(roots) {
+                guard let files = fm.enumerator(at: root, includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+                for case let url as URL in files where url.pathExtension.lowercased() == "app" {
+                    locations.insert(url.resolvingSymlinksInPath())
+                }
+            }
+            return locations
+        }
+        scan = job
+        let paths = await job.value
+        cachedRoots = (Date(), paths)
+        scan = nil
+        return paths
+    }
+
+    static func discover(hint: String = "") async throws -> ToolCatalog {
         let running = workspace.runningApplications.filter { !$0.isTerminated && $0.activationPolicy == .regular }
         let processes = running.compactMap { app -> (URL, Int32)? in
             guard let url = app.bundleURL else { return nil }
@@ -18,18 +47,17 @@ import SlipstreamCore
         let mailers = Set(workspace.urlsForApplications(toOpen: draft).map { $0.resolvingSymlinksInPath() })
         let front = workspace.frontmostApplication?.processIdentifier
         let ownID = Bundle.main.bundleIdentifier
+        var candidates = await applicationLocations()
+        // Ask Launch Services about registered installations outside Applications.
+        if !hint.isEmpty, hint.count < 100, !hint.contains("/"), !hint.contains(":"),
+           let path = workspace.fullPath(forApplication: hint) {
+            candidates.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath())
+        }
+        if let browser { candidates.insert(browser) }
+        if let mail { candidates.insert(mail) }
+        let locations = candidates.union(browsers).union(mailers).union(processes.map { $0.0 })
         let result = await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
-            var locations = browsers.union(mailers).union(processes.map { $0.0 })
-            let roots = fm.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask, .systemDomainMask])
-                + [URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: "/System/Library/CoreServices")]
-            for root in Set(roots) {
-                guard let files = fm.enumerator(at: root, includingPropertiesForKeys: nil,
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
-                for case let url as URL in files where url.pathExtension.lowercased() == "app" {
-                    locations.insert(url.resolvingSymlinksInPath())
-                }
-            }
             var tools: [InstalledTool] = []
             for url in locations.sorted(by: { $0.path < $1.path }) {
                 guard url.isFileURL, url.pathExtension.lowercased() == "app",
@@ -50,8 +78,8 @@ import SlipstreamCore
                     actions += [.focus, .hide]
                     if identifier != "com.apple.finder" { actions.append(.quit) }
                 }
-                if browsers.contains(url) { actions.append(.search) }
-                if mailers.contains(url) { actions.append(.compose) }
+                if browsers.contains(url) || url == browser { actions += [.search, .play] }
+                if mailers.contains(url) || url == mail { actions.append(.compose) }
                 if url == browser { defaults.append(.search) }
                 if url == mail { defaults.append(.compose) }
                 let category = (info["LSApplicationCategoryType"] as? String ?? "")
@@ -83,9 +111,9 @@ import SlipstreamCore
               let exe = bundle.executableURL, FileManager.default.isExecutableFile(atPath: exe.path) else {
             throw RuntimeError.message("The selected app changed. Ask again.")
         }
-        if step.kind == .search || step.kind == .compose {
-            let resource = step.kind == .search ? web : draft
-            guard workspace.urlsForApplications(toOpen: resource).contains(where: { $0.resolvingSymlinksInPath() == url }) else {
+        if step.kind == .search || step.kind == .play || step.kind == .compose {
+            let resource = step.kind == .compose ? draft : web
+            guard workspace.urlForApplication(toOpen: resource)?.resolvingSymlinksInPath() == url || workspace.urlsForApplications(toOpen: resource).contains(where: { $0.resolvingSymlinksInPath() == url }) else {
                 throw RuntimeError.message("The selected app no longer handles this request.")
             }
         }
@@ -112,12 +140,16 @@ import SlipstreamCore
             let name = url.deletingPathExtension().lastPathComponent
             do {
                 switch step.kind {
-                case .compose, .search, .open, .interact:
+                case .compose, .search, .play, .open, .interact:
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
                     if let link = step.kind == .compose ? draft : step.searchURL {
                         let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("The selected app exited.") }
+                        if step.kind == .play {
+                            results.append("Opened video results in " + name + ".")
+                            continue
+                        }
                         results.append(step.kind == .compose ? "Requested a blank draft in \(name). Nothing sent." : "Sent the search to \(name).")
                     } else {
                         let app = try await workspace.openApplication(at: url, configuration: config)

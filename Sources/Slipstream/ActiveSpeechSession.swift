@@ -1,17 +1,23 @@
 import Foundation
 import AVFoundation
+import Darwin
 import SlipstreamCore
 
 /// Compute on the tap thread, publish only at UI cadence.
 final class InputMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var level = 0.0
+    private var lastSample = ProcessInfo.processInfo.systemUptime
+    var stalled: Bool { lock.withLock { ProcessInfo.processInfo.systemUptime - lastSample > 4 } }
     func measure(_ buffer: AVAudioPCMBuffer) {
         guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
         var power: Float = 0
         for i in 0..<Int(buffer.frameLength) { power += samples[i] * samples[i] }
         let rms = sqrt(Double(power) / Double(buffer.frameLength))
-        lock.withLock { level = max(level, min(1, log10(1 + rms * 400) / 1.45)) }
+        lock.withLock {
+            lastSample = ProcessInfo.processInfo.systemUptime
+            level = max(level, min(1, log10(1 + rms * 400) / 1.45))
+        }
     }
     func read() -> Double {
         lock.withLock { let value = level; level *= 0.55; return value }
@@ -104,6 +110,8 @@ final class InputMeter: @unchecked Sendable {
               let converter = AVAudioConverter(from: source, to: format) else {
             throw RuntimeError.message("No compatible microphone is available.")
         }
+        // Let a failed worker write trigger recovery instead of terminating the app.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let sink = AudioSink(converter: converter, writer: input.fileHandleForWriting)
         try worker.run(); process = worker
         let meter = self.meter
@@ -152,7 +160,7 @@ final class InputMeter: @unchecked Sendable {
         defer { reader.cancel(); sink.setEpoch(nil) }
         var muted = false
         while allowed() && !Task.isCancelled {
-            guard !turn.ended, worker.isRunning, engine.isRunning, !sink.failed else {
+            guard !turn.ended, worker.isRunning, engine.isRunning, !sink.failed, !meter.stalled else {
                 throw RuntimeError.message("Whisper stopped. Restart listening or choose Apple Speech in Voice.")
             }
             if paused() != muted {

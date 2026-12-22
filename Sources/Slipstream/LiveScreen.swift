@@ -77,7 +77,14 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             stream = capture; output = feed; currentPID = pid; currentTitle = title
             try await capture.startCapture()
             guard token == id, !Task.isCancelled else { try? await capture.stopCapture(); return }
-        } catch { if token == id { stop() } }
+        } catch {
+            if token == id {
+                if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue {
+                    Access.screenKitAuthorized = false
+                }
+                stop()
+            }
+        }
     }
 
     func observation(pid: pid_t, title: String) -> ScreenObservation? {

@@ -8,6 +8,42 @@ final class WorkspaceTests: XCTestCase {
                       pid: nil, metadata: info, actions: actions, defaults: [])
     }
 
+    func testSingleDecisionResolvesNonStandardAppName() throws {
+        let editor = tool("r", "JetBrains Rider", [.open, .interact])
+        let catalog = ToolCatalog([editor, tool("x", "Writer", [.open])])
+        let json = #"{"route":"open","goal":"Rider"}"#
+        let decision = try JSONDecoder().decode(IntentDecision.self, from: Data(json.utf8))
+        let step = try XCTUnwrap(catalog.direct(decision, request: "Open Rider"))
+        XCTAssertEqual(step.kind, .open)
+        XCTAssertEqual(step.tool, editor)
+        XCTAssertNil(catalog.direct(decision, request: "Open Writer"))
+        XCTAssertNil(catalog.direct(.init(route: .quit, goal: "Rider"), request: "Quit Rider"))
+        XCTAssertNil(ToolCatalog([editor, tool("b", "Other Rider", [.open])]).named("Rider"))
+        XCTAssertNil(catalog.direct(.init(route: .conversation, goal: "Rider"), request: "What is Rider?"))
+    }
+
+    func testPlaybackUsesRegisteredBrowserAndVerifiesDocument() throws {
+        let browser = InstalledTool(id: "b", name: "Orbit", bundleID: "test.b",
+            location: URL(fileURLWithPath: "/Applications/Orbit.app"), pid: nil,
+            metadata: "", actions: [.search, .play], defaults: [.search])
+        let catalog = ToolCatalog([browser])
+        let request = "Play me a YouTube video."
+        let step = try XCTUnwrap(catalog.direct(.init(route: .play, goal: ""), request: request))
+        XCTAssertEqual(step.tool, browser)
+        XCTAssertFalse(ActionGate.needsReview([step], request: request))
+        XCTAssertNil(catalog.direct(.init(route: .play, goal: ""), request: "Play a local file"))
+        let results = try XCTUnwrap(VideoDestination.results("Swift + UI"))
+        XCTAssertTrue(VideoDestination.isResults(results, for: "Swift + UI"))
+        XCTAssertFalse(VideoDestination.isResults(results, for: "Something else"))
+        XCTAssertEqual(VideoDestination.watch(try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh123&list=extra")))?.absoluteString,
+                       "https://www.youtube.com/watch?v=abcdefgh123")
+        for bad in ["https://www.youtube.com.example.org/watch?v=abcdefgh123",
+                    "http://youtube.com/watch?v=abcdefgh123", "https://youtube.com/watch?v=abc",
+                    "https://youtube.com/redirect?v=abcdefgh123"] {
+            XCTAssertNil(VideoDestination.watch(try XCTUnwrap(URL(string: bad))))
+        }
+    }
+
     func testNewAppsRankAndBindByLiveCapabilities() throws {
         let editor = tool("t4", "Ink Field", [.open, .interact], info: "drawing svg")
         let mailer = tool("t9", "Postbird", [.compose, .open])

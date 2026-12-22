@@ -7,24 +7,60 @@ public struct PlannedStep: Decodable, Sendable {
 }
 
 public struct WorkspaceStep: Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, compose, interact }
+    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, compose, interact, play }
     public let kind: Kind
     public let tool: InstalledTool
     public let query: String
     public var app: String { tool.name }
     public var summary: String {
+        if kind == .play { return "Find a video in " + app + (query.isEmpty ? "" : " · " + query) }
         if kind == .compose { return "Open a blank draft in \(app)" }
         if kind == .interact { return "Open \(app) and inspect its controls" }
         if kind == .search { return "Search Google in \(app) for “\(query)”" }
         return "\(kind.rawValue.capitalized) \(app)"
     }
     public var searchURL: URL? {
+        if kind == .play { return VideoDestination.results(query) }
         guard kind == .search, !query.isEmpty else { return nil }
         var url = URLComponents(string: "https://www.google.com/search")
         url?.queryItems = [URLQueryItem(name: "q", value: query)]
         let encoded = url?.percentEncodedQuery
         url?.percentEncodedQuery = encoded?.replacingOccurrences(of: "+", with: "%2B")
         return url?.url
+    }
+}
+
+/// Web playback adapter. The browser is discovered from Launch Services.
+/// Only accept a video from the exact results document we opened.
+public enum VideoDestination {
+    public static func supports(_ request: String) -> Bool {
+        Phrases.contains(request, ["youtube", "you tube"])
+    }
+    public static func results(_ query: String) -> URL? {
+        var parts = URLComponents(string: "https://www.youtube.com/results")
+        parts?.queryItems = [URLQueryItem(name: "search_query", value: query.isEmpty ? "video" : query)]
+        let encoded = parts?.percentEncodedQuery
+        parts?.percentEncodedQuery = encoded?.replacingOccurrences(of: "+", with: "%2B")
+        return parts?.url
+    }
+    public static func isResults(_ url: URL, for query: String) -> Bool {
+        guard trusted(url), url.path == "/results" else { return false }
+        let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let raw = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+        var params = URLComponents()
+        params.percentEncodedQuery = raw
+        return params.queryItems?.first(where: { $0.name == "search_query" })?.value == (query.isEmpty ? "video" : query)
+    }
+    private static func trusted(_ url: URL) -> Bool {
+        url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil &&
+            ["www.youtube.com", "youtube.com"].contains(url.host?.lowercased() ?? "")
+    }
+    public static func watch(_ url: URL) -> URL? {
+        guard trusted(url), url.path == "/watch",
+              let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "v" })?.value,
+              id.count == 11, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=" + id)
     }
 }
 
@@ -37,7 +73,8 @@ public enum ActionGate {
             case .quit, .hide:
                 return !Phrases.contains(request, [step.app]) &&
                     !Phrases.contains(request, [String(step.app.split(separator: " ").first ?? step.app[...])])
-            case .search:
+            case .search, .play:
+                if step.kind == .play && step.query.isEmpty { return false }
                 return request.range(of: step.query, options: .caseInsensitive) == nil
             default: return false
             }
@@ -50,7 +87,8 @@ public enum ActionGate {
             guard step.tool.actions.contains(step.kind), !step.app.isEmpty else {
                 return .block("Unavailable app action.")
             }
-            if step.kind == .search {
+            if step.kind == .play && step.query.isEmpty { continue }
+            if step.kind == .search || step.kind == .play {
                 guard !step.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       step.query.utf8.count <= 1500, step.query.rangeOfCharacter(from: .controlCharacters) == nil,
                       step.searchURL != nil else { return .block("Provide a short, single-line web search.") }

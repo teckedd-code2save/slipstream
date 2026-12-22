@@ -4,33 +4,69 @@ import ScreenCaptureKit
 import Vision
 import AVFoundation
 import SlipstreamCore
+import Darwin
 
 enum Access: String, CaseIterable, Identifiable {
     case microphone, screen, accessibility
     var id: String { rawValue }
-    var title: String { switch self { case .microphone: return "Microphone"; case .screen: return "Screen recording"; case .accessibility: return "Accessibility" } }
+    // Resolve the public target key at runtime so older SDKs and Macs still work.
+    static let targetKey: String? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "kAXTrustedCheckOptionTargetBundleIdentifier")
+            else { return nil }
+        return symbol.assumingMemoryBound(to: CFString.self).pointee as String
+    }()
+    static var scoped: Bool { targetKey != nil || ProcessInfo.processInfo.isOperatingSystemAtLeast(
+        OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) }
+
+    @MainActor static func canControl(_ pid: pid_t?, prompt: Bool = false) -> Bool {
+        guard let pid, pid != ProcessInfo.processInfo.processIdentifier,
+              let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+              let id = app.bundleIdentifier else { return false }
+        var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
+        if let targetKey { options[targetKey] = id }
+        if AXIsProcessTrustedWithOptions(options as CFDictionary) { return true }
+        // On systems that support per-app grants, an authorized target may
+        // still be readable when the global trust API returns false.
+        guard scoped else { return false }
+        let target = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(target, 0.25)
+        return Desktop.attribute(target, kAXRoleAttribute) != nil
+    }
+
+    @MainActor static var screenKitAuthorized = false
+    @MainActor static func refreshScreen() async {
+        if CGPreflightScreenCaptureAccess() { screenKitAuthorized = false; return }
+        do {
+            _ = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            screenKitAuthorized = true
+        } catch { screenKitAuthorized = false }
+    }
+
+    var title: String { switch self { case .microphone: return "Microphone"; case .screen: return "Screen recording"; case .accessibility: return Self.scoped ? "App control" : "Accessibility" } }
     var icon: String { switch self { case .microphone: return "mic"; case .screen: return "display"; case .accessibility: return "accessibility" } }
-    var detail: String { switch self { case .microphone: return "For voice instructions"; case .screen: return "To understand your front window"; case .accessibility: return "To interact with applications" } }
-    var granted: Bool {
+    var detail: String { switch self { case .microphone: return "For voice instructions"; case .screen: return "To understand your front window"; case .accessibility: return Self.scoped ? "System & App Protection Override · choose apps" : "To interact with applications" } }
+    @MainActor var granted: Bool {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        case .screen: return CGPreflightScreenCaptureAccess()
+        case .screen: return CGPreflightScreenCaptureAccess() || Self.screenKitAuthorized
         case .accessibility: return AXIsProcessTrusted()
         }
     }
-    @MainActor func request() async {
+    @MainActor func request(target: pid_t? = nil) async {
         guard !granted else { return }
         switch self {
         case .microphone:
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
             else { openSettings() }
         case .screen:
-            let accepted = await Task.detached { CGRequestScreenCaptureAccess() }.value
-            if !accepted { openSettings() }
+            await Self.refreshScreen()
+            if !granted { openSettings() }
         case .accessibility:
-            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            if let target, Self.canControl(target, prompt: true) { return }
+            if target == nil && !Self.scoped {
+                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+            }
             if !granted { openSettings() }
         }
     }
@@ -39,7 +75,7 @@ enum Access: String, CaseIterable, Identifiable {
         switch self { case .microphone: pane = "Privacy_Microphone"; case .screen: pane = "Privacy_ScreenCapture"; case .accessibility: pane = "Privacy_Accessibility" }
         let workspace = NSWorkspace.shared
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: "com.apple.systempreferences")
-        for section in ["com.apple.settings.PrivacySecurity.extension", "com.apple.preference.security"] {
+        for section in ["com.apple.preference.security", "com.apple.settings.PrivacySecurity.extension"] {
             guard let url = URL(string: "x-apple.systempreferences:\(section)?\(pane)"),
                   workspace.open(url) else { continue }
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.activate(options: [])
@@ -87,6 +123,70 @@ struct DesktopContext {
         guard let raw = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         return (raw as! AXUIElement)
     }
+    /// Follow a public video link only in the focused browser's requested results.
+    /// No DOM scripting, simulated keystrokes or model-generated URLs.
+    static func openVideo(in browser: URL, query: String, allowControl: Bool) async throws -> String {
+        let fallback = "Video results opened. Select a video to play."
+        guard allowControl else { return fallback }
+        var expected: pid_t?
+        for _ in 0..<22 {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.bundleURL?.resolvingSymlinksInPath() == browser else {
+                if expected != nil { return fallback }
+                continue
+            }
+            let pid = app.processIdentifier
+            if let expected, expected != pid { return fallback }
+            guard Access.canControl(pid, prompt: expected == nil) else {
+                return "Results opened. Allow control of \(app.localizedName ?? "your browser") to select a video."
+            }
+            expected = pid
+            guard let window = focusedWindow(pid) else { continue }
+            guard let link = await findVideo(window: window, pid: pid, query: query) else { continue }
+            try Task.checkCancellation()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let current = focusedWindow(pid), CFEqual(current, window),
+                  Access.canControl(pid) else { return fallback }
+            _ = try await NSWorkspace.shared.open([link], withApplicationAt: browser,
+                                                  configuration: NSWorkspace.OpenConfiguration())
+            return "Opened the video. Playback depends on your browser’s autoplay settings."
+        }
+        return fallback
+    }
+
+    private static func findVideo(window: AXUIElement, pid: pid_t, query: String) async -> URL? {
+        func address(_ element: AXUIElement, _ key: String) -> URL? {
+            guard let value = attribute(element, key) else { return nil }
+            if let url = value as? URL { return url }
+            if let text = value as? String { return URL(string: text) }
+            return nil
+        }
+        let document = address(window, "AXDocument")
+        let deadline = Date().addingTimeInterval(0.18)
+        var stack: [(AXUIElement, Bool)] = [(window, false)]
+        var visited = 0
+        while let (node, inResults) = stack.popLast(), visited < 1200, Date() < deadline {
+            if Task.isCancelled { return nil }
+            visited += 1
+            if visited.isMultiple(of: 24) {
+                await Task.yield()
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { return nil }
+            }
+            let role = string(node, kAXRoleAttribute)
+            var matched = inResults
+            if role == "AXWebArea" {
+                guard let url = address(node, "AXURL") ?? document, VideoDestination.isResults(url, for: query)
+                    else { continue }
+                matched = true
+            } else if matched && role == "AXLink", let url = address(node, "AXURL"),
+                      let video = VideoDestination.watch(url) { return video }
+            let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            for child in children.prefix(300).reversed() { stack.append((child, matched)) }
+        }
+        return nil
+    }
+
     static func collect(pid: pid_t, withVision: Bool, includeScreen: Bool, allowScreen: Bool, allowAX: Bool, liveObservation: ScreenObservation? = nil) async throws -> DesktopContext {
         guard includeScreen else { return DesktopContext(text: "Screen context not enabled by user.", targets: [], image: nil) }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, pid != ProcessInfo.processInfo.processIdentifier else {
@@ -94,9 +194,10 @@ struct DesktopContext {
         }
         var rows: [String] = ["Application: \(app.localizedName ?? "Unknown")"]
         var targets: [DesktopTarget] = []
-        let window = allowAX && Access.accessibility.granted ? focusedWindow(pid) : nil
+        let allowed = allowAX && Access.canControl(pid)
+        let window = allowed ? focusedWindow(pid) : nil
         if !allowAX { rows.append("Accessibility is disabled in Slipstream.") }
-        else if !Access.accessibility.granted { rows.append("Accessibility permission not granted; computer actions unavailable until granted in System Settings.") }
+        else if !allowed { rows.append("Accessibility permission not granted; computer actions unavailable until granted in System Settings.") }
         else if window == nil { rows.append("No accessible focused window; activate the target app.") }
         if let window {
             rows.append("Window: \(string(window, kAXTitleAttribute).prefix(160))")
@@ -135,7 +236,7 @@ struct DesktopContext {
             visit(window, depth: 0)
             try Task.checkCancellation()
         }
-        if allowAX && Access.accessibility.granted && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
+        if allowed && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
         var png: Data?
         if allowScreen && Access.screen.granted {
             do {
@@ -162,7 +263,7 @@ struct DesktopContext {
                 if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
             } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
             } catch is CancellationError { throw CancellationError() }
-            catch { rows.append("Window capture unavailable; using accessible controls only.") }
+            catch { Access.screenKitAuthorized = false; rows.append("Window capture unavailable; using accessible controls only.") }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }
         return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
     }
@@ -174,7 +275,7 @@ struct DesktopContext {
         return String(label.prefix(160)) == target.label
     }
     static func execute(_ target: DesktopTarget, proposal: Proposal) throws -> ActionEvidence {
-        guard Access.accessibility.granted,
+        guard Access.canControl(target.pid),
               let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated,
               let currentWindow = focusedWindow(target.pid), CFEqual(currentWindow, target.window),
               string(target.element, kAXSubroleAttribute) != "AXSecureTextField",

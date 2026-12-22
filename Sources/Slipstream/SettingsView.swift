@@ -34,7 +34,7 @@ struct SettingsView: View {
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }.glass(22).frame(width:850,height:650).tint(lavender)
             .task { await state.refresh() }
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in state.permissionsRevision += 1 }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in state.refreshAccess() }
             .confirmationDialog("Remove local model?",isPresented:Binding(get:{removal != nil},set:{if !$0 {removal = nil}}),titleVisibility:.visible) {
                 Button("Remove",role:.destructive) { if let p = removal { state.remove(p) }; removal = nil }
                 Button("Cancel",role:.cancel) { removal = nil }
@@ -99,6 +99,7 @@ struct SettingsView: View {
     var voice: some View {
         VStack(alignment:.leading,spacing:15) {
             SectionTitle(title:"Voice",subtitle:"Speak naturally, with on-device transcription.")
+                .onChange(of: preferApple) { _, _ in state.restartSpeechEngine() }
             GlassGroup {
                 LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
                 Text("With microphone access, the top-center waveform shows live input. Say “Hey Slippy” to expand it.").font(.caption).foregroundStyle(.secondary)

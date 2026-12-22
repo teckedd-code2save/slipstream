@@ -69,31 +69,42 @@ struct LineRow<Content: View>: View {
     @ViewBuilder var control: Content
     var body: some View { HStack(spacing:12) { Text(title).font(.system(size:13)).fixedSize(horizontal:true,vertical:false); Spacer(); control }.padding(.vertical,8) }
 }
-struct PermissionRows: View {
-    @State private var granted = Set(Access.allCases.filter { $0.granted })
+@MainActor struct PermissionRows: View {
     @ObservedObject var state: AssistantState
+    private func status(_ access: Access) -> String {
+        if !state.permissionEnabled(access) { return "Disabled" }
+        if state.grantedAccess.contains(access) { return "Allowed" }
+        if access == .accessibility && Access.scoped { return "Per app" }
+        return "Access needed"
+    }
+    private func detail(_ access: Access) -> String {
+        if access == .accessibility && Access.scoped, let pid = state.permissionTarget,
+           let name = NSRunningApplication(processIdentifier: pid)?.localizedName {
+            return "System & App Protection Override · " + name
+        }
+        return access.detail
+    }
     var body: some View {
         ForEach(Access.allCases) { access in
-            HStack(spacing:12) {
-                Image(systemName:access.icon).font(.system(size:17)).frame(width:24)
-                VStack(alignment:.leading,spacing:3) { Text(access.title).font(.system(size:13,weight:.medium)); Text(access.detail).font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                Text(granted.contains(access) ? (state.permissionEnabled(access) ? "Allowed" : "Disabled") : "Not granted").font(.caption).foregroundStyle(.secondary)
-                if granted.contains(access) {
-                    Toggle(access.title,isOn: Binding(get:{ state.permissionEnabled(access) },set:{ state.setPermission(access,enabled:$0) })).labelsHidden().toggleStyle(.switch).tint(lavender)
-                } else {
-                    Button("Grant") { state.setPermission(access, enabled:true) }.controlSize(.small)
-                    Button("Open Settings") { access.openSettings() }.controlSize(.small)
+            HStack(spacing: 10) {
+                Image(systemName: access.icon).font(.system(size: 17)).frame(width: 24)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(access.title).font(.system(size: 13, weight: .medium))
+                    Text(detail(access)).font(.caption).foregroundStyle(.secondary)
                 }
-            }.padding(.vertical,6)
+                Spacer()
+                Text(status(access)).font(.caption).foregroundStyle(.secondary)
+                if state.grantedAccess.contains(access) {
+                    Toggle(access.title, isOn: Binding(get: { state.permissionEnabled(access) },
+                        set: { state.setPermission(access, enabled: $0) }))
+                        .labelsHidden().toggleStyle(.switch).tint(lavender)
+                } else {
+                    Button("Grant") { state.setPermission(access, enabled: true) }.controlSize(.small)
+                    Button("Settings") { state.openPrivacy(access) }.controlSize(.small)
+                }
+            }.padding(.vertical, 6)
             if access != .accessibility { Divider() }
         }
-        Color.clear.frame(height:0).task(id: state.permissionsRevision) {
-            while !Task.isCancelled {
-                let current = Set(Access.allCases.filter { $0.granted })
-                if current != granted { granted = current }
-                do { try await Task.sleep(nanoseconds: 900_000_000) } catch { return }
-            }
-        }
+        .onAppear { state.settingsOpened() }
     }
 }

@@ -43,7 +43,43 @@ import SlipstreamCore
     @Published var useMicrophone: Bool { didSet { UserDefaults.standard.set(useMicrophone, forKey: "useMicrophone") } }
     @Published var useScreen: Bool { didSet { UserDefaults.standard.set(useScreen, forKey: "useScreen") } }
     @Published var useAccessibility: Bool { didSet { UserDefaults.standard.set(useAccessibility, forKey: "useAccessibility") } }
-    @Published var permissionsRevision = 0
+    @Published private(set) var grantedAccess = Set<Access>()
+    @Published private(set) var permissionTarget: pid_t?
+    private var screenRequested = false
+    private var accessTask: Task<Void, Never>?
+    private var warming = false
+
+    func openPrivacy(_ access: Access) {
+        if access == .screen { screenRequested = true }
+        access.openSettings()
+    }
+
+    func settingsOpened() {
+        if let pid = lastPID, let app = NSRunningApplication(processIdentifier: pid),
+           app.bundleIdentifier != "com.apple.systempreferences" {
+            permissionTarget = pid
+        }
+        refreshAccess()
+    }
+
+    func refreshAccess() {
+        let probeScreen = useScreen && (screenRequested || Access.screenKitAuthorized || liveWindow)
+        screenRequested = false
+        updateAccess()
+        accessTask?.cancel()
+        accessTask = Task { [weak self] in
+            if probeScreen { await Access.refreshScreen() }
+            guard let self, !Task.isCancelled else { return }
+            self.updateAccess()
+            if self.activeListening && self.windowFeed == nil { self.startWindowFeed(id: self.listeningID) }
+        }
+    }
+
+    private func updateAccess() {
+        var current = Set(Access.allCases.filter { $0.granted })
+        if Access.canControl(permissionTarget) { current.insert(.accessibility) }
+        if current != grantedAccess { grantedAccess = current }
+    }
     @Published var loginStatus = SMAppService.mainApp.status == .enabled
     @Published var notice = ""
     var onShowSettings: (() -> Void)?
@@ -85,7 +121,7 @@ import SlipstreamCore
                     self.stopWindowFeed(); return
                 }
                 if let pid = self.lastPID, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
-                    let title = self.useAccessibility && Access.accessibility.granted ?
+                    let title = self.useAccessibility && Access.canControl(pid) ?
                         Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
                     await self.liveScreen.start(pid: pid, title: title, vision: self.profile.vision)
                     guard !Task.isCancelled, self.listeningID == id else { return }
@@ -132,7 +168,15 @@ import SlipstreamCore
     func setPermission(_ access: Access, enabled: Bool) {
         switch access { case .microphone: useMicrophone = enabled; case .screen: useScreen = enabled; case .accessibility: useAccessibility = enabled }
         if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access == .screen { stopWindowFeed() } }
-        else { Task { await access.request(); permissionsRevision += 1 } }
+        else {
+            if access == .screen { screenRequested = true }
+            Task {
+                await access.request(target: permissionTarget)
+                if access == .microphone { startLaunchListening() }
+                updateAccess()
+                if activeListening && windowFeed == nil { startWindowFeed(id: listeningID) }
+            }
+        }
     }
     func setLogin(_ value: Bool) {
         do {
@@ -143,6 +187,15 @@ import SlipstreamCore
     func refresh() async {
         do { installedModels = try await runtime.installed(); whisperReady = runtime.whisperReady
             ready = installedModels.contains(profile.model) && whisperReady && UserDefaults.standard.string(forKey: "verifiedProfile") == profile.id
+            if ready && !warming {
+                warming = true
+                let model = decisionModel
+                Task {
+                    async let locations = WorkspaceExecutor.applicationLocations()
+                    await runtime.warmDecision(model)
+                    _ = await locations
+                }
+            }
         } catch { installError = error.localizedDescription; ready = false }
     }
     func install() {
@@ -201,6 +254,11 @@ import SlipstreamCore
             alreadyListening: activeListening) else { return }
         startListening(requestPermission: firstRequest)
     }
+    func restartSpeechEngine() {
+        guard activeListening, phase == "idle", work == nil else { return }
+        stopActiveListening()
+        startListening(requestPermission: false)
+    }
     func toggleActiveListening() {
         if activeListening { stopActiveListening(); return }
         startListening(requestPermission: true)
@@ -249,7 +307,10 @@ import SlipstreamCore
                         }, partial: { [weak self] text in
                             guard let self, self.listeningID == id else { return }
                             self.hearingWake = VoiceActivation.isWakeWord(text) || VoiceActivation.command(from: text) != nil
-                            if self.bubbleVisible { self.activeTranscript = text }
+                            if self.bubbleVisible && self.phase == "idle" && self.prompt.isEmpty {
+                                if !text.isEmpty && self.activeTranscript.isEmpty { self.response = "" }
+                                self.activeTranscript = text
+                            }
                         }, utterance: { [weak self] text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
                             self.hearingWake = false
@@ -260,8 +321,9 @@ import SlipstreamCore
                         try Task.checkCancellation()
                         guard self.listeningID == id, Access.microphone.granted else { return }
                         if Date().timeIntervalSince(start) > 30 { retries = 0 }
-                        guard retries < 3 else { throw error }
-                        retries += 1
+                        retries = min(8, retries + 1)
+                        if retries == 3 { self.notice = error.localizedDescription }
+                        self.inputLevel = 0
                         self.listeningStatus = "Reconnecting microphone"
                         try await Task.sleep(nanoseconds: UInt64(retries) * 600_000_000)
                     }
@@ -286,13 +348,14 @@ import SlipstreamCore
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         // Discard unaddressed background speech before updating captions.
-        if bubbleVisible { activeTranscript = clean }
+        if bubbleVisible && phase == "idle" && prompt.isEmpty { activeTranscript = clean }
         // In the background, require the assistant's name to avoid ambient requests.
         if VoiceActivation.isWakeWord(clean) {
             if phase == "idle" {
                 onShowBubble?()
                 activeTranscript = clean
-                response = "I’m listening."
+                response = ""
+                activeTranscript = ""
             }
             return
         }
@@ -314,6 +377,9 @@ import SlipstreamCore
         prompt = String(command.prefix(4000))
         submit()
     }
+    private var decisionModel: String {
+        installedModels.contains(ModelProfile.router.model) ? ModelProfile.router.model : profile.model
+    }
     func submit() {
         let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, work == nil, pending == nil, pendingSteps.isEmpty, phase == "idle" else { return }
@@ -321,6 +387,7 @@ import SlipstreamCore
         let token = UUID()
         generation = token
         phase = "thinking"
+        activeTranscript = ""
         response = ""
         prompt = ""
         execution = ExecutionSession(objective: input)
@@ -332,8 +399,8 @@ import SlipstreamCore
                 routingStatus = "Understanding your request"
                 let model = profile.model
                 let decision: IntentDecision
-                if installedModels.contains(ModelProfile.router.model),
-                   let fast = try? await runtime.route(input, model: ModelProfile.router.model) {
+                let router = decisionModel
+                if router != model, let fast = try? await runtime.route(input, model: router) {
                     decision = fast
                 } else {
                     try Task.checkCancellation()
@@ -341,16 +408,25 @@ import SlipstreamCore
                 }
                 try Task.checkCancellation()
                 guard generation == token else { return }
-                if decision.route == .workspace {
-                    routingStatus = "Finding installed apps"
-                    let catalog = try await WorkspaceExecutor.discover()
+                if decision.route != .conversation && decision.route != .controls {
+                    routingStatus = "Finding apps"
+                    let catalog = try await WorkspaceExecutor.discover(hint: decision.goal)
                     guard generation == token else { return }
-                    routingStatus = "Planning actions"
-                    let steps = try await runtime.plan(input, goal: decision.goal, catalog: catalog, model: model)
+                    let steps: [WorkspaceStep]
+                    if let step = catalog.direct(decision, request: input) {
+                        steps = [step]
+                    } else {
+                        routingStatus = "Planning"
+                        steps = try await runtime.plan(input, goal: decision.goal, catalog: catalog, model: model)
+                    }
                     try Task.checkCancellation()
                     guard generation == token else { return }
                     guard !steps.isEmpty else {
-                        throw RuntimeError.message("I couldn’t match that task to an installed app. Which app should I use?")
+                        let name = decision.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if decision.route == .open && !name.isEmpty && catalog.named(name) == nil {
+                            throw RuntimeError.message("Couldn’t locate \(name) in Applications or Launch Services.")
+                        }
+                        throw RuntimeError.message("No action selected. Try naming the app or website.")
                     }
                     let review = ActionGate.needsReview(steps, request: input)
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
@@ -367,7 +443,7 @@ import SlipstreamCore
     private func runWorkspace(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool, token: UUID) async throws {
         try Task.checkCancellation()
         guard generation == token, let task = execution else { return }
-        if steps.last?.kind == .interact && (!includeScreen || !useAccessibility || !Access.accessibility.granted) {
+        if steps.last?.kind == .interact && (!includeScreen || !useAccessibility) {
             throw RuntimeError.message("Enable window context and Accessibility to work inside the selected app.")
         }
         switch ActionGate.workspace(steps, inferred: inferred) {
@@ -385,14 +461,31 @@ import SlipstreamCore
         }
         try Task.checkCancellation()
         guard generation == token else { return }
+        if let last = steps.last, last.kind == .play {
+            routingStatus = "Finding a video"
+            let report = try await Desktop.openVideo(in: result.destination, query: last.query,
+                                                     allowControl: includeScreen && useAccessibility)
+            try Task.checkCancellation()
+            guard generation == token else { return }
+            response = report
+            execution = nil
+            return
+        }
         if steps.last?.kind == .interact {
             routingStatus = "Waiting for the target window"
             for _ in 0..<30 {
                 try Task.checkCancellation()
-                guard generation == token, useAccessibility, Access.accessibility.granted else { throw CancellationError() }
+                guard generation == token, useAccessibility else { throw CancellationError() }
                 if let app = NSWorkspace.shared.frontmostApplication,
                    app.bundleURL?.resolvingSymlinksInPath() == result.destination,
-                   app.processIdentifier == lastPID, Desktop.focusedWindow(app.processIdentifier) != nil {
+                   app.processIdentifier == lastPID {
+                    guard Access.canControl(app.processIdentifier, prompt: true) else {
+                        throw RuntimeError.message(result.summary + " Allow control of this app in Privacy & Security.")
+                    }
+                    guard Desktop.focusedWindow(app.processIdentifier) != nil else {
+                        try await Task.sleep(nanoseconds: 100_000_000)
+                        continue
+                    }
                     taskPID = app.processIdentifier
                     liveScreen.stop()
                     runningWorkspace = false
@@ -415,16 +508,23 @@ import SlipstreamCore
     private func proposeNext(token: UUID) async throws {
         guard let task = execution else { return }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
-        let hasAccess = includeScreen && ((useScreen && Access.screen.granted) || (useAccessibility && Access.accessibility.granted))
-        if controlAccess && (!includeScreen || !useAccessibility || !Access.accessibility.granted || taskPID == nil) {
-            throw RuntimeError.message(!includeScreen ? "Turn on window context for this action." : taskPID == nil ? "Focus the app you want to control." : "Enable Accessibility for Slipstream to control this window.")
+        if includeScreen && useScreen && !Access.screen.granted && liveWindow {
+            await Access.refreshScreen()
+            try Task.checkCancellation()
+            guard generation == token else { return }
+            updateAccess()
+        }
+        let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID, prompt: controlAccess)
+        let hasAccess = hasControls || (includeScreen && useScreen && Access.screen.granted)
+        if controlAccess && !hasControls {
+            throw RuntimeError.message(!includeScreen ? "Enable window context for controls." : taskPID == nil ? "Focus the app you want to control." : "Allow control of this app in Privacy & Security.")
         }
         if includeScreen && (!hasAccess || taskPID == nil) {
             ctx = DesktopContext(text: "Window unavailable. Answer without screen data. Do not claim to see the window.", targets: [], image: nil)
         }
         if hasAccess, let pid = taskPID {
             guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
-            let title = useAccessibility && Access.accessibility.granted ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+            let title = hasControls ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
             if windowFeed != nil && useScreen {
                 await liveScreen.start(pid: pid, title: title, vision: profile.vision)
             }
@@ -472,7 +572,7 @@ import SlipstreamCore
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
                 guard generation == token, phase == "approval" else { return }
-                guard useAccessibility, Access.accessibility.granted, lastPID == target.pid,
+                guard useAccessibility, Access.canControl(target.pid), lastPID == target.pid,
                       let window = Desktop.focusedWindow(target.pid), CFEqual(window, target.window),
                       Desktop.isStillValid(target) else {
                     cancel(); response = "The active control changed. Ask again."; return
