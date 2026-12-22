@@ -111,8 +111,7 @@ final class InputMeter: @unchecked Sendable {
         tapped = true
         engine.prepare()
         try engine.start()
-        var epoch: UInt32 = 1
-        var stable = ""
+        let turn = WhisperTurn()
         // Read short decoder updates as soon as the pipe is readable.
         let lines = AsyncStream<String> { continuation in
             let handle = output.fileHandleForReading
@@ -130,36 +129,50 @@ final class InputMeter: @unchecked Sendable {
                 }
             }
         }
-        var ended = false
         let reader = Task { @MainActor in
-            defer { ended = true }
+            defer { turn.ended = true }
             for await line in lines {
                 guard !Task.isCancelled, allowed(), !paused() else { continue }
                 let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
-                guard parts.count == 3, UInt32(parts[0]) == epoch else { continue }
-                let text = SpeechRevision.merge(stable, String(parts[2]))
-                if parts[1] == "C" { stable = text }
-                partial(text)
+                guard parts.count == 3, UInt32(parts[0]) == turn.epoch else { continue }
+                let text = SpeechRevision.merge(turn.stable, String(parts[2]))
+                let clean = SpeechRevision.usable(text)
+                if parts[1] == "C" {
+                    if clean != text { turn.corrupt = true }
+                    turn.stable = clean
+                }
+                partial(turn.corrupt ? "" : clean)
                 if parts[1] == "F" {
-                    stable = ""
-                    if !text.isEmpty && !parts[2].trimmingCharacters(in: .whitespaces).isEmpty { utterance(text) }
+                    let valid = !turn.corrupt && !clean.isEmpty && !parts[2].trimmingCharacters(in: .whitespaces).isEmpty
+                    turn.reset()
+                    if valid { utterance(clean) }
                 }
             }
         }
         defer { reader.cancel(); sink.setEpoch(nil) }
         var muted = false
         while allowed() && !Task.isCancelled {
-            guard !ended, worker.isRunning, engine.isRunning, !sink.failed else {
+            guard !turn.ended, worker.isRunning, engine.isRunning, !sink.failed else {
                 throw RuntimeError.message("Whisper stopped. Restart listening or choose Apple Speech in Voice.")
             }
             if paused() != muted {
-                muted.toggle(); epoch &+= 1; stable = ""
-                sink.setEpoch(muted ? nil : epoch)
+                muted.toggle()
+                turn.epoch &+= 1
+                turn.reset()
+                sink.setEpoch(muted ? nil : turn.epoch)
             }
-            status(muted ? "Paused during spoken reply" : "Listening · Whisper Live")
+            status(muted ? "Updating models" : "Listening · Whisper Live")
             try await Task.sleep(nanoseconds: 80_000_000)
         }
     }
+}
+
+@MainActor private final class WhisperTurn {
+    var epoch: UInt32 = 1
+    var ended = false
+    var stable = ""
+    var corrupt = false
+    func reset() { stable = ""; corrupt = false }
 }
 
 // The audio callback never waits for the worker to read from the pipe.

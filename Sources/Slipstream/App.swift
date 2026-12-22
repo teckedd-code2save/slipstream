@@ -3,6 +3,15 @@ import SwiftUI
 import Combine
 import Carbon.HIToolbox
 
+enum SlipstreamBuild {
+    static var label: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let revision = info?["SlipstreamRevision"] as? String ?? "local"
+        return version + " · " + revision
+    }
+}
+
 final class BubblePanel: NSPanel {
     var onDismiss: (() -> Void)?
     override var canBecomeKey: Bool { true }
@@ -45,6 +54,10 @@ final class BubblePanel: NSPanel {
         statusItem = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         statusItem?.button?.image = markImage()
         let menu = NSMenu()
+        let build = NSMenuItem(title: "Slipstream " + SlipstreamBuild.label, action: nil, keyEquivalent: "")
+        build.isEnabled = false
+        menu.addItem(build)
+        menu.addItem(.separator())
         for (title,action,key) in [("Open Slipstream",#selector(toggleBubble),""),
             ("Settings…",#selector(showSettings),","),("Set up local models…",#selector(showSetup),""),
             ("Start active listening",#selector(toggleListening),""),
@@ -60,7 +73,6 @@ final class BubblePanel: NSPanel {
                 guard let self else { return }
                 self.updateDock()
                 self.listeningItem?.title = enabled ? "Stop active listening" : "Start active listening"
-                self.statusItem?.button?.image = enabled ? NSImage(systemSymbolName: streaming ? "macwindow" : "mic.fill", accessibilityDescription: streaming ? "Slipstream listening and observing the window" : "Slipstream listening session active") : self.markImage()
                 self.statusItem?.button?.toolTip = streaming ? "Slipstream — microphone and window stream active" : enabled ? "Slipstream — microphone session active" : "Slipstream"
             }
         }.store(in:&cancellables)

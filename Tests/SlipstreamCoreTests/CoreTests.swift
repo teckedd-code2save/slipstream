@@ -89,6 +89,18 @@ extension CoreTests {
 }
 
 extension CoreTests {
+    func testNoisyWakeAndRepeatedDecoderOutput() {
+        let caption = "Slibi. Hey Slibi. " + String(repeating: "Hattie, ", count: 32)
+        let cleaned = SpeechRevision.usable(caption)
+        XCTAssertTrue(VoiceActivation.isWakeWord(cleaned))
+        XCTAssertNil(VoiceActivation.command(from: cleaned))
+        XCTAssertEqual(VoiceActivation.command(from: "Hey Slibi, open Calendar."), "open Calendar")
+        XCTAssertEqual(SpeechRevision.usable("quit Safari. Go now, go now, go now."), "")
+        XCTAssertEqual(SpeechRevision.usable("Hattie Hattie Hattie Hattie"), "")
+        XCTAssertEqual(SpeechRevision.usable("search for very very good"), "search for very very good")
+        XCTAssertNil(VoiceActivation.command(from: "They said hey Slibi open Calendar"))
+    }
+
     func testSpokenNamesAndPunctuation() {
         for name in ["Hey, Slipstream!", "Hey... Slip Stream", "Slippy", "Hey, Slippy!", "Slip-stream"] {
             XCTAssertTrue(VoiceActivation.isWakeWord(name))

@@ -101,7 +101,7 @@ struct SettingsView: View {
             SectionTitle(title:"Voice",subtitle:"Speak naturally, with on-device transcription.")
             GlassGroup {
                 LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
-                Text("With microphone access, Slipstream listens locally in the menu bar. Say “Hey Slippy” to open the bubble.").font(.caption).foregroundStyle(.secondary)
+                Text("With microphone access, the top-center waveform shows live input. Say “Hey Slippy” to expand it.").font(.caption).foregroundStyle(.secondary)
                 Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
                     Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)
@@ -130,7 +130,7 @@ struct SettingsView: View {
     var about: some View {
         VStack(alignment:.leading,spacing:15) {
             SectionTitle(title:"About",subtitle:"Open-source desktop intelligence.")
-            GlassGroup { HStack { BrandLogo(size:60); VStack(alignment:.leading) { Text("Slipstream").font(.title2); Text("Version 0.1.0 · MIT").foregroundStyle(.secondary) }; Spacer() } }
+            GlassGroup { HStack { BrandLogo(size:60); VStack(alignment:.leading) { Text("Slipstream").font(.title2); Text(SlipstreamBuild.label).foregroundStyle(.secondary) }; Spacer() } }
             Link("Source code and releases",destination:URL(string:"https://github.com/teckedd-code2save/slipstream")!)
         }
     }

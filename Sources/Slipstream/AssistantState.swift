@@ -293,7 +293,6 @@ import SlipstreamCore
                 onShowBubble?()
                 activeTranscript = clean
                 response = "I’m listening."
-                NSSound(named: NSSound.Name("Pop"))?.play()
             }
             return
         }

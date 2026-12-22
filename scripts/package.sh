@@ -19,6 +19,10 @@ swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Slipstream"
 cp "$BIN" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
+REVISION="${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || echo local)}"
+REVISION="${REVISION:0:12}"
+plutil -insert SlipstreamRevision -string "$REVISION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-2}" "$APP/Contents/Info.plist"
 # Pinned official runtime asset; do not silently accept a different binary.
 OLLAMA_VERSION=v0.40.10
 OLLAMA_SHA=ac4f4d012a6d156718eef9aa8f2c7dd7e1f5c47362faf84d3eed412d805f2e2b
@@ -97,10 +101,11 @@ trap - EXIT
 STAGE="$OUT/dmg-stage"; mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Slipstream.app"
 ln -s /Applications "$STAGE/Applications"
-DMG="$OUT/Slipstream-macos-$ARCH.dmg"
+FILE="Slipstream-$REVISION-macos-$ARCH"
+DMG="$OUT/$FILE.dmg"
 # DiskImages can briefly retain the device after staging. Retry only the transient failure.
 for attempt in 1 2 3; do
-  if hdiutil create -volname Slipstream -srcfolder "$STAGE" -format UDZO -ov "$DMG" >.runtime/hdiutil.log 2>&1; then
+  if hdiutil create -volname "Slipstream $REVISION" -srcfolder "$STAGE" -format UDZO -ov "$DMG" >.runtime/hdiutil.log 2>&1; then
     cat .runtime/hdiutil.log
     break
   fi
@@ -123,4 +128,5 @@ if [[ -n "$NOTARY_PROFILE" ]]; then
   spctl --assess --type execute --verbose=2 "$APP"
 fi
 hdiutil verify "$DMG"
-(cd "$OUT" && shasum -a 256 "Slipstream-macos-$ARCH.dmg" > "Slipstream-macos-$ARCH.sha256")
+test "$(plutil -extract SlipstreamRevision raw "$STAGE/Slipstream.app/Contents/Info.plist")" = "$REVISION"
+(cd "$OUT" && shasum -a 256 "$FILE.dmg" > "$FILE.sha256")

@@ -26,7 +26,7 @@ void capture() {
     float floor = 0.00045f;
     while (std::fread(header, sizeof(header), 1, stdin) == 1) {
         if (epoch != header[0]) {
-            epoch = header[0]; pcm.clear(); voiced = silence = sent = 0;
+            epoch = header[0]; pcm.clear(); voiced = silence = sent = 0; floor = 0.00045f;
             std::lock_guard<std::mutex> guard(lock); pending.clear();
         }
         auto n = header[1];
@@ -77,7 +77,8 @@ int main(int argc, char **argv) {
     p.no_context = p.no_timestamps = p.suppress_nst = true;
     p.temperature_inc = 0;
     p.language = argc == 3 ? argv[2] : "auto";
-    p.initial_prompt = "Slipstream, Slippy.";
+    // Short live turns are independent. Never seed a silent window with a wake phrase.
+    p.single_segment = true;
     std::thread reader(capture);
     while (true) {
         std::unique_lock<std::mutex> guard(lock);
@@ -86,10 +87,20 @@ int main(int argc, char **argv) {
         auto frame = std::move(pending.front()); pending.pop_front();
         guard.unlock();
         auto &v = frame.pcm;
+        // Leave ample room for normal speech while bounding runaway decoding
+        // on a short burst of noise. Never issue a truncated final as a command.
+        p.max_tokens = 24 + int(v.size() / 1600);
         if (v.size() < 16000) v.resize(16000,0);
         if (whisper_full(ctx,p,v.data(),int(v.size())) != 0) std::exit(6);
         std::string text;
-        for (int i=0; i<whisper_full_n_segments(ctx); ++i) text += whisper_full_get_segment_text(ctx,i);
+        for (int i=0; i<whisper_full_n_segments(ctx); ++i) {
+            if (whisper_full_get_segment_no_speech_prob(ctx, i) >= 0.80f ||
+                whisper_full_n_tokens(ctx, i) >= p.max_tokens) {
+                text.clear();
+                break;
+            }
+            text += whisper_full_get_segment_text(ctx, i);
+        }
         for (char &c : text) if (c == '\n' || c == '\r') c = ' ';
         std::printf("%u %c %s\n",frame.epoch,frame.kind,text.c_str());
         std::fflush(stdout);

@@ -62,53 +62,66 @@ struct BubbleView: View {
     var onDismiss: () -> Void
     var onHeightChange: (CGFloat) -> Void
     @FocusState private var focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        VStack(spacing:0) {
-            HStack(spacing:15) {
-                BrandLogo(size:44,glow:true)
-                    .scaleEffect(!reduceMotion && state.phase != "idle" ? 1.08 : 1)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.4),value:state.phase)
-                    .accessibilityHidden(true)
-                Rectangle().fill(.primary.opacity(0.13)).frame(width:1,height:34)
-                if state.phase == "idle" {
-                    TextField("Ask Slipstream…",text:$state.prompt).textFieldStyle(.plain).font(.system(size:18)).focused($focused).onSubmit { state.submit() }
-                } else {
-                    Text(state.phase == "approval" ? "Confirm action" : (state.routingStatus.isEmpty ? "Thinking…" : state.routingStatus)).font(.system(size:18)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+    private var header: some View {
+        HStack(spacing: 10) {
+            SlipstreamMark().fill(lavender).frame(width: 22, height: 22)
+            Text("Slipstream").font(.system(size: 14, weight: .semibold))
+            Spacer()
+            if state.activeListening {
+                VoiceWave(level: state.inputLevel)
+                    .help(state.listeningStatus)
+                Text(state.hearingWake ? "Heard you" : "Listening").font(.caption).foregroundStyle(lavender)
+            }
+            Button(action: onDismiss) {
+                Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold))
+                    .frame(width: 26, height: 26).background(.white.opacity(0.09), in: Circle())
+            }.buttonStyle(.plain).help("Collapse (Esc)").accessibilityLabel("Collapse Slipstream")
+        }
+    }
+
+    private var composer: some View {
+        HStack(spacing: 10) {
+            if state.phase == "idle" {
+                TextField(state.activeListening ? "Speak or type a request" : "Type a request", text: $state.prompt)
+                    .textFieldStyle(.plain).font(.system(size: 16)).focused($focused)
+                    .onSubmit { state.submit() }
+                Button { state.includeScreen.toggle() } label: {
+                    Image(systemName: state.includeScreen ? "macwindow.badge.plus" : "macwindow")
+                        .foregroundStyle(state.includeScreen ? lavender : Color.secondary)
                 }
-                if state.phase == "idle" {
-                    Button { state.includeScreen.toggle() } label: { Image(systemName:state.includeScreen ? "macwindow.badge.plus" : "macwindow").font(.system(size:14)).foregroundStyle(state.includeScreen ? lavender : .secondary) }
-                        .buttonStyle(.plain).help("Use the active window for spoken and typed requests").accessibilityLabel("Include front window").accessibilityValue(state.includeScreen ? "On" : "Off")
-                }
-                if !state.prompt.isEmpty && state.phase == "idle" {
+                .buttonStyle(.plain)
+                .help(state.streamingWindow ? "Window stream active" : "Include front window")
+                .accessibilityLabel("Include front window").accessibilityValue(state.includeScreen ? "On" : "Off")
+                if !state.prompt.isEmpty {
                     Button { state.submit() } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 28)).foregroundStyle(lavender)
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).foregroundStyle(lavender)
                     }.buttonStyle(.plain).accessibilityLabel("Send")
-                } else if state.phase == "thinking" {
+                }
+            } else {
+                Text(state.phase == "approval" ? "Review action" : (state.routingStatus.isEmpty ? "Thinking…" : state.routingStatus))
+                    .lineLimit(2)
+                Spacer()
+                if state.phase == "thinking" {
                     Button("Cancel") { state.cancel() }.buttonStyle(.borderless)
                 }
-                Button(action:onDismiss) {
-                    Image(systemName:"xmark").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
-                        .frame(width:24,height:32).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Dismiss Slipstream (Esc)").accessibilityLabel("Dismiss Slipstream")
-            }.padding(.horizontal,16).frame(height:82)
-            if state.activeListening {
-                Divider().padding(.horizontal,20)
-                VStack(alignment:.leading,spacing:6) {
-                    HStack(spacing:8) {
-                        if state.streamingWindow { Image(systemName:"macwindow").help("Window stream active") }
-                        VoiceWave(level: state.inputLevel)
-                        Text(state.listeningStatus.isEmpty ? "Active listening" : state.listeningStatus).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-
-                    }
-                    if !state.activeTranscript.isEmpty {
-                        Text(state.activeTranscript).font(.system(size:13)).lineLimit(3).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
-                    } else {
-                        Text("Speak now. Use “Hey Slippy” when collapsed.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(.horizontal,18).padding(.vertical,8)
             }
+        }
+        .padding(.horizontal, 13).frame(minHeight: 40)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                header
+                if state.activeListening && !state.activeTranscript.isEmpty {
+                    Text(state.activeTranscript).font(.system(size: 16, weight: .medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(3).truncationMode(.head).textSelection(.enabled)
+                }
+                composer
+            }
+            .padding(14)
             if !state.pendingSteps.isEmpty {
                 Divider().padding(.horizontal,20)
                 VStack(alignment:.leading,spacing:8) {
@@ -139,8 +152,10 @@ struct BubbleView: View {
                 }.padding(.horizontal,18).padding(.bottom,14)
             }
         }.fixedSize(horizontal:false,vertical:true)
-          .glass(state.response.isEmpty && state.pending == nil ? 42 : 27,emphasis:true)
-          .padding(12)
+          .background(Color(red: 0.065, green: 0.065, blue: 0.09).opacity(0.98), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).strokeBorder(lavender.opacity(0.28)))
+          .environment(\.colorScheme, .dark)
+          .padding(4)
           .background { GeometryReader { geometry in Color.clear.preference(key:BubbleHeightKey.self,value:geometry.size.height) } }
           .onPreferenceChange(BubbleHeightKey.self) { height in DispatchQueue.main.async { onHeightChange(height) } }
           .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)

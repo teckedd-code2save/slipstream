@@ -126,7 +126,7 @@ public struct ExecutionSession: Sendable {
 
 /// Background speech is addressed explicitly; visible voice sessions are conversational.
 public enum VoiceActivation {
-    private static func remainder(_ transcript: String) -> String? {
+    private static func afterName(_ transcript: String) -> String? {
         let words = transcript.split { $0.isWhitespace || $0.isPunctuation }
         guard !words.isEmpty else { return nil }
         var i = words[0].lowercased() == "hey" ? 1 : 0
@@ -136,12 +136,18 @@ public enum VoiceActivation {
             i += 1
         } else if i == 1 && ["sleepy", "slipi"].contains(name) {
             // Common recognition variants require an explicit greeting.
-        } else if !["slipstream", "slippy", "slippie", "slipy"].contains(name) {
+        } else if !["slipstream", "slippy", "slippie", "slipy", "slibi", "slibby"].contains(name) {
             return nil
         }
         let tail = transcript[words[i].endIndex...]
         return String(tail.drop(while: { $0.isWhitespace || ",.!?—–-:;…".contains($0) }))
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+    }
+    private static func remainder(_ transcript: String) -> String? {
+        guard var rest = afterName(transcript) else { return nil }
+        // A user may call twice before the decoder closes the same turn.
+        while !rest.isEmpty, let next = afterName(rest), next.count < rest.count { rest = next }
+        return rest
     }
     public static func isWakeWord(_ transcript: String) -> Bool { remainder(transcript) == "" }
     public static func command(from transcript: String) -> String? {
@@ -164,6 +170,31 @@ public struct ConversationMemory {
 }
 
 public enum SpeechRevision {
+    /// A looping decoder must never send even a plausible prefix as an action.
+    /// A clean wake-only prefix can still summon the panel for a fresh request.
+    public static func usable(_ transcript: String) -> String {
+        let words = transcript.split { $0.isWhitespace || $0.isPunctuation }
+        let tokens = words.map { $0.lowercased() }
+        for start in tokens.indices {
+            for length in 1...6 {
+                let repeats = length == 1 ? 4 : 3
+                let end = start + length * repeats
+                if end > tokens.count { continue }
+                var loop = true
+                for i in (start + length)..<end where tokens[i] != tokens[i - length] {
+                    loop = false
+                    break
+                }
+                if loop {
+                    let prefix = String(transcript[..<words[start].startIndex])
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return VoiceActivation.isWakeWord(prefix) ? prefix : ""
+                }
+            }
+        }
+        return transcript
+    }
+
     public static func merge(_ prefix: String, _ revision: String) -> String {
         let a = prefix.split(whereSeparator: \.isWhitespace), b = revision.split(whereSeparator: \.isWhitespace)
         func key(_ s: Substring) -> String { s.lowercased().trimmingCharacters(in: .punctuationCharacters) }
