@@ -4,6 +4,13 @@ public struct PlannedStep: Decodable, Sendable {
     public let kind: WorkspaceStep.Kind
     public let toolID: String
     public let query: String
+    public let destination: String?
+    public init(kind: WorkspaceStep.Kind, toolID: String, query: String, destination: String? = nil) {
+        self.kind = kind
+        self.toolID = toolID
+        self.query = query
+        self.destination = destination
+    }
 }
 
 public struct WorkspaceStep: Equatable, Sendable {
@@ -11,9 +18,16 @@ public struct WorkspaceStep: Equatable, Sendable {
     public let kind: Kind
     public let tool: InstalledTool
     public let query: String
+    public let destination: String?
+    public init(kind: Kind, tool: InstalledTool, query: String, destination: String? = nil) {
+        self.kind = kind
+        self.tool = tool
+        self.query = query
+        self.destination = destination
+    }
     public var app: String { tool.name }
     public var summary: String {
-        if kind == .visit { return "Open " + (query.isEmpty ? "YouTube" : query) + " in " + app }
+        if kind == .visit { return "Open " + (destination ?? "") + " in " + app }
         if kind == .play { return "Find a video in " + app + (query.isEmpty ? "" : " · " + query) }
         if kind == .compose { return "Open a blank draft in \(app)" }
         if kind == .interact { return "Open \(app) and inspect its controls" }
@@ -21,8 +35,8 @@ public struct WorkspaceStep: Equatable, Sendable {
         return "\(kind.rawValue.capitalized) \(app)"
     }
     public var searchURL: URL? {
-        if kind == .visit { return query.isEmpty ? VideoDestination.home : WebOrigin.url(query) }
-        if kind == .play { return VideoDestination.results(query) }
+        if kind == .visit { return destination.flatMap(WebOrigin.url) }
+        if kind == .play { return destination == VideoDestination.host ? VideoDestination.results(query) : nil }
         guard kind == .search, !query.isEmpty else { return nil }
         var url = URLComponents(string: "https://www.google.com/search")
         url?.queryItems = [URLQueryItem(name: "q", value: query)]
@@ -51,7 +65,10 @@ enum WebOrigin {
 /// Web playback adapter. The browser is discovered from Launch Services.
 /// Only accept a video from the exact results document we opened.
 public enum VideoDestination {
-    public static let home = URL(string: "https://www.youtube.com/")!
+    public static let host = "www.youtube.com"
+    public static func matchesName(_ name: String) -> Bool {
+        ["youtube", "you tube", host, "youtube.com"].contains(name.lowercased())
+    }
     public static func supports(_ request: String) -> Bool {
         Phrases.contains(request, ["youtube", "you tube"])
     }
@@ -122,11 +139,11 @@ public enum ActionGate {
             guard step.tool.actions.contains(step.kind), !step.app.isEmpty else {
                 return .block("Unavailable app action.")
             }
-            if step.kind == .visit {
-                guard step.searchURL != nil else { return .block("Invalid website address.") }
-                continue
-            }
-            if step.kind == .play && step.query.isEmpty { continue }
+            if step.kind == .visit || step.kind == .play {
+                guard step.destination != nil, step.searchURL != nil,
+                      step.kind == .play || step.query.isEmpty else { return .block("Invalid website address.") }
+                if step.kind == .visit || step.query.isEmpty { continue }
+            } else if step.destination != nil { return .block("Unexpected website destination.") }
             if step.kind == .search || step.kind == .play {
                 guard !step.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       step.query.utf8.count <= 1500, step.query.rangeOfCharacter(from: .controlCharacters) == nil,

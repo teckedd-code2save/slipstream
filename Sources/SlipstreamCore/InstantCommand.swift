@@ -27,7 +27,7 @@ public enum InstantCommand {
             .split(whereSeparator: \.isWhitespace).map(String.init)
         if words.first == "please" || words.first == "please," { words.removeFirst() }
         if words.last == "please" { words.removeLast() }
-        if words.starts(with: ["switch", "to"]) {
+        if words.starts(with: ["switch", "to"]), words.last != "tab" {
             words.replaceSubrange(0..<2, with: ["focus"])
         }
         guard let verb = words.first else { return nil }
@@ -47,14 +47,14 @@ public enum InstantCommand {
                     browser = catalog.named(tail.dropFirst().joined(separator: " "))
                 } else { return nil }
                 guard let browser, browser.actions.contains(.visit) else { return .clarify }
-                return .execute([WorkspaceStep(kind: .visit, tool: browser, query: host)])
+                return .execute([WorkspaceStep(kind: .visit, tool: browser, query: "", destination: host)])
             }
             if host.contains("://") || host.contains("@") || words[addressIndex].contains("://") {
                 return .clarify
             }
         }
         if ["open", "launch", "focus", "quit", "close", "hide"].contains(verb),
-           ![["open", "new", "tab"], ["open", "a", "new", "tab"]].contains(words) {
+           ![["open", "new", "tab"], ["open", "a", "new", "tab"], ["open", "the", "find", "bar"]].contains(words) {
             let target = words.dropFirst().joined(separator: " ")
             guard !target.isEmpty, !target.contains(where: { ",;:!".contains($0) }),
                   Set(words.dropFirst()).isDisjoint(with: ["and", "then", "if", "after", "before", "unless"]),
@@ -75,8 +75,8 @@ public enum InstantCommand {
         let command: BrowserCommand
         let phrase = words.joined(separator: " ")
         switch phrase {
-        case "switch to the next tab", "go to the next tab": command = .nextTab
-        case "switch to the previous tab", "go to the previous tab": command = .previousTab
+        case "switch to next tab", "switch to the next tab", "go to the next tab": command = .nextTab
+        case "switch to previous tab", "switch to the previous tab", "go to the previous tab": command = .previousTab
         case "open a new tab", "open new tab": command = .newTab
         case "scroll up", "scroll up a page": command = .pageUp
         case "scroll down", "scroll down a page": command = .pageDown

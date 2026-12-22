@@ -9,6 +9,7 @@ enum RequestWords {
 
 public enum RequestPlan: Equatable, Sendable {
     case browser(BrowserCommand, InstalledTool)
+    case choosePlayer
     case ignore, conversation, controls, clarify, transaction, execute([WorkspaceStep])
 }
 
@@ -33,10 +34,10 @@ public struct RequestMenu: Sendable {
         let words = Set(RequestWords.tokens(input))
         var menu: [String: WorkspaceStep] = [:]
         var descriptions: [String] = []
-        func offer(_ kind: WorkspaceStep.Kind, _ tool: InstalledTool) {
+        func offer(_ kind: WorkspaceStep.Kind, _ tool: InstalledTool, destination: String? = nil) {
             guard tool.actions.contains(kind) else { return }
             let label = kind.rawValue + " " + tool.name
-            menu[label] = WorkspaceStep(kind: kind, tool: tool, query: "")
+            menu[label] = WorkspaceStep(kind: kind, tool: tool, query: "", destination: destination)
         }
 
         // Metadata can nominate a tool for an indirect task. Running state
@@ -65,13 +66,26 @@ public struct RequestMenu: Sendable {
         let selected = namedBrowsers.isEmpty ? [preferred].compactMap { $0 } : namedBrowsers
         for tool in selected {
             offer(.search, tool)
-            offer(.play, tool)
-            if VideoDestination.supports(input) { offer(.visit, tool) }
+            if VideoDestination.supports(input) {
+                offer(.play, tool, destination: VideoDestination.host)
+                offer(.visit, tool, destination: VideoDestination.host)
+            }
         }
         // Drafting is selected by the goal model, independently of the app name.
         // Do not include a default handler in the general app menu.
         options = menu
         context = descriptions
+    }
+
+    /// Only a complete player name can continue a pending playback request.
+    /// An unrelated sentence always starts a new request.
+    public static func continuePlayback(_ goal: String, reply: String, catalog: ToolCatalog) -> String? {
+        var parts = RequestWords.tokens(reply)
+        if let first = parts.first, ["using", "on", "in", "use"].contains(first) { parts.removeFirst() }
+        let name = parts.joined(separator: " ")
+        if VideoDestination.matchesName(name) { return goal + " on " + name }
+        guard let tool = catalog.named(name), tool.actions.contains(.interact), !tool.media.isEmpty else { return nil }
+        return goal + " in " + tool.name
     }
 
     private struct Choice: Decodable { let choice: String }
@@ -132,8 +146,9 @@ public struct RequestMenu: Sendable {
         var actions = choices.compactMap { action -> String? in
             guard let step = options[action] else { return action }
             if step.kind == .visit {
-                labels[step.summary] = action
-                return step.summary
+                let title = "Open " + (step.destination == VideoDestination.host ? "YouTube" : step.destination ?? "") + " in " + step.app
+                labels[title] = action
+                return title
             }
             if handlers.contains(step.tool.id) && ![.play, .search].contains(step.kind) { return nil }
             if multiple && [.open, .interact, .focus].contains(step.kind) { return nil }
@@ -209,7 +224,33 @@ public struct RequestMenu: Sendable {
             guard candidates.count == 1, let tool = candidates.first, tool.actions.contains(.compose)
                 else { return .clarify }
             return .execute(try catalog.bind([PlannedStep(kind: .compose, toolID: tool.id, query: "")]))
-        case "playback": capability = .play
+        case "playback":
+            // An explicit service is separate from the browser that transports it.
+            // Otherwise select a compatible installed player from its declared
+            // types, and pass the original objective through to the live UI.
+            if !options.values.contains(where: { $0.kind == .play && $0.destination != nil }) {
+                let named = apps.filter { !$0.media.isEmpty && $0.actions.contains(.interact) }
+                if named.count == 1, let player = named.first {
+                    return .execute(try catalog.bind([PlannedStep(kind: .interact, toolID: player.id, query: "")]))
+                }
+                guard apps.isEmpty else { return .choosePlayer }
+                let players = catalog.tools.filter { !$0.media.isEmpty && $0.actions.contains(.interact) }
+                    .sorted { ($0.pid != nil ? 0 : 1, $0.name) < ($1.pid != nil ? 0 : 1, $1.name) }.prefix(12)
+                guard !players.isEmpty else { return .choosePlayer }
+                let names = players.map { $0.name }
+                let info = players.map { [$0.name, $0.media.joined(separator: " "), String($0.metadata.prefix(48))] }
+                let data = try JSONSerialization.data(withJSONObject: info)
+                let choice = try await choose("""
+                    Select an installed player for this request using name, formats and category.
+                    Match sound or video to the requested content. Prefer a suitable running player.
+                    Choose clarify if the requested service is missing or no player fits.
+                    """, from: Array(Set(names)).sorted() + ["clarify"],
+                    details: "Player data: " + String(decoding: data, as: UTF8.self) + "\nRequest: ")
+                guard let choice, choice != "clarify", let player = catalog.named(choice),
+                      players.contains(player) else { return .choosePlayer }
+                return .execute(try catalog.bind([PlannedStep(kind: .interact, toolID: player.id, query: "")]))
+            }
+            capability = .play
         case "search": capability = .search
         case "desktop": capability = nil
         default: return .clarify
@@ -293,7 +334,7 @@ public struct RequestMenu: Sendable {
                     query = literal
                 }
             }
-            plan.append(PlannedStep(kind: step.kind, toolID: step.tool.id, query: query))
+            plan.append(PlannedStep(kind: step.kind, toolID: step.tool.id, query: query, destination: step.destination))
         }
         return .execute(try catalog.bind(plan))
     }

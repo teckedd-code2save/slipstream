@@ -10,8 +10,9 @@ public struct InstalledTool: Equatable, Sendable {
     public let metadata: String
     public let actions: [WorkspaceStep.Kind]
     public let defaults: [WorkspaceStep.Kind]
+    public let media: [String]
     public init(id: String, name: String, bundleID: String, location: URL, pid: Int32?,
-                metadata: String, actions: [WorkspaceStep.Kind], defaults: [WorkspaceStep.Kind]) {
+                metadata: String, actions: [WorkspaceStep.Kind], defaults: [WorkspaceStep.Kind], media: [String] = []) {
         self.id = id
         self.name = name
         self.bundleID = bundleID
@@ -20,6 +21,7 @@ public struct InstalledTool: Equatable, Sendable {
         self.metadata = metadata
         self.actions = actions
         self.defaults = defaults
+        self.media = media
     }
 
     public var descriptionForModel: [String: String] {
@@ -116,7 +118,7 @@ public struct ToolCatalog: Sendable {
                 throw RuntimeError.message("The plan did not match the available apps and actions. Nothing ran.")
             }
             if action.kind == .quit { closed.insert(tool.id) }
-            return WorkspaceStep(kind: action.kind, tool: tool, query: action.query)
+            return WorkspaceStep(kind: action.kind, tool: tool, query: action.query, destination: action.destination)
         }
     }
 }

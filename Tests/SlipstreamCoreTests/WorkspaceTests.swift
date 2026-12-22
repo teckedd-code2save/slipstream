@@ -58,7 +58,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(InstantCommand.plan("Go to example.org in Missing", catalog: inventory), .clarify)
         for bad in ["javascript:alert(1)", "file:///tmp/a", "https://site.com", "test@host.org", "host.org:80",
                     "bad..example", "127.0.0.1", "test.local", "host.org/path", "host.org?q=yes"] {
-            let step = WorkspaceStep(kind: .visit, tool: browser, query: bad)
+            let step = WorkspaceStep(kind: .visit, tool: browser, query: "", destination: bad)
             XCTAssertNil(step.searchURL)
             guard case .block = ActionGate.workspace([step], inferred: false) else { return XCTFail(bad) }
         }
@@ -103,7 +103,7 @@ final class WorkspaceTests: XCTestCase {
             return Data(#"{"choice":"command"}"#.utf8)
         }
         XCTAssertEqual(calls, 1)
-        XCTAssertEqual(result, .execute([WorkspaceStep(kind: .visit, tool: browser, query: "")]))
+        XCTAssertEqual(result, .execute([WorkspaceStep(kind: .visit, tool: browser, query: "", destination: VideoDestination.host)]))
     }
 
     func testOnlyBoundTargetsReachExecutor() throws {
@@ -150,11 +150,11 @@ final class WorkspaceTests: XCTestCase {
     @MainActor func testSameTopicDifferentGoal() async throws {
         for (goal, kind) in [("playback", WorkspaceStep.Kind.play), ("search", .search)] {
             var votes = ["command", goal, "anime."]
-            let result = try await RequestMenu("Show me anime.", catalog: catalog).decide(model: "test") { _ in
+            let result = try await RequestMenu("Show me on YouTube anime.", catalog: catalog).decide(model: "test") { _ in
                 guard !votes.isEmpty else { throw RuntimeError.message("Unexpected vote") }
                 return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
             }
-            XCTAssertEqual(result, .execute([WorkspaceStep(kind: kind, tool: browser, query: "anime")]))
+            XCTAssertEqual(result, .execute([WorkspaceStep(kind: kind, tool: browser, query: "anime", destination: kind == .play ? VideoDestination.host : nil)]))
         }
     }
 
@@ -171,10 +171,41 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(ActionGate.needsReview(steps, request: request))
         XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: "something unrelated")]), .clarify)
         for topic in ["a song", "a Swift tutorial"] {
-            let video = RequestMenu("Play me " + topic, catalog: catalog)
+            let video = RequestMenu("Play me on YouTube " + topic, catalog: catalog)
             XCTAssertEqual(try video.resolve([.init(action: "play Google Chrome", text: topic)]),
-                           .execute([WorkspaceStep(kind: .play, tool: browser, query: topic)]))
+                           .execute([WorkspaceStep(kind: .play, tool: browser, query: topic, destination: VideoDestination.host)]))
         }
+    }
+
+    @MainActor func testPlaybackKeepsGoalWithoutAssumingAService() async throws {
+        let request = "Play me an anime"
+        let menu = RequestMenu(request, catalog: catalog)
+        XCTAssertFalse(menu.choices.contains("play Google Chrome"))
+        var votes = ["command", "playback"]
+        let plan = try await menu.decide(model: "test") { _ in
+            try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(plan, .choosePlayer)
+        for kind in [WorkspaceStep.Kind.visit, .play] {
+            let missing = WorkspaceStep(kind: kind, tool: browser, query: "")
+            XCTAssertNil(missing.searchURL)
+            guard case .block = ActionGate.workspace([missing], inferred: false) else { return XCTFail() }
+        }
+        let player = InstalledTool(id: "v", name: "Cinema", bundleID: "app.cinema",
+            location: URL(fileURLWithPath: "/Applications/Cinema.app"), pid: nil,
+            metadata: "video", actions: [.open, .interact], defaults: [], media: ["video"])
+        let available = ToolCatalog(catalog.tools + [player])
+        votes = ["command", "playback", "Cinema"]
+        let direct = try await RequestMenu(request, catalog: available).decide(model: "test") { body in
+            let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
+            XCTAssertTrue(messages.last?["content"]?.hasSuffix(request) == true)
+            return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(direct, .execute([WorkspaceStep(kind: .interact, tool: player, query: "")]))
+        XCTAssertEqual(RequestMenu.continuePlayback(request, reply: "Use Cinema.", catalog: available), request + " in Cinema")
+        XCTAssertEqual(RequestMenu.continuePlayback(request, reply: "YouTube", catalog: available), request + " on youtube")
+        XCTAssertNil(RequestMenu.continuePlayback(request, reply: "Order food", catalog: available))
+        XCTAssertNil(RequestMenu.continuePlayback(request, reply: "Mail", catalog: available))
     }
 
     func testPlayerEvidenceIsBoundToSelectedVideo() throws {

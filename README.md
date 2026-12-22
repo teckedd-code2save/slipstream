@@ -58,7 +58,7 @@ flowchart TD
 
 **“Hey Slippy, play me a Swift tutorial.”**
 
-The model first decides if the utterance requests an action. It can choose playback in a registered browser and select “Swift tutorial” from the request. Slipstream opens YouTube results and looks for a video link in the active browser window. If the link is inaccessible, the results stay open for manual selection.
+The planner keeps “play me a Swift tutorial” as the objective when choosing among installed media apps and inspecting live controls. If no player fits, name one in the next reply. Naming YouTube explicitly enables its web player adapter.
 
 [How the models and safety checks work](docs/ARCHITECTURE.md) · [Test on a Mac](docs/DEVICE_TESTS.md) · [Roadmap](ROADMAP.md)
 
@@ -83,7 +83,7 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `Go to docs.swift.org in Chrome` | Open the named HTTPS site in a registered browser. |
 | `Next tab` or `Scroll down` | Navigate the focused browser. |
 | `Open Rider` | Launch JetBrains Rider if that short name identifies one installation. |
-| `Play me a Swift tutorial` | Look for a video through a registered browser and try to open a result. |
+| `Play me a Swift tutorial` | Select an installed player based on its declared capabilities. |
 | `Open Notes then open Rider` | Launch both apps in the order requested. |
 | `How do I quit Chrome?` | Answer without quitting the browser. |
 | `open Notes, then click New Note` | Wait for Notes, check its controls and ask before clicking. Requires window context and Accessibility. |
@@ -94,7 +94,7 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `replace text in "Search" with "hello"` | Review the text replacement |
 | Ask about your front window | Opt-in screen context and local inference |
 
-Direct website commands use the domain you said or typed. The decision model classifies other requests before choosing a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Exact commands such as “Open Chrome”, “Next tab” and “Scroll down” skip model inference. Browser shortcuts require app control and a focused browser. Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
+Direct website commands use the domain you said or typed. The decision model classifies other requests before choosing a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Exact commands such as “Open Chrome”, “Next tab” and “Scroll down” skip model inference. Browser shortcuts require app control and a focused browser. Web searches send the requested terms to Google. Explicit YouTube playback uses a browser. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
 
 ### Voice and window controls
 

@@ -170,7 +170,10 @@ import SlipstreamCore
     @Published var requireWakePhrase = UserDefaults.standard.bool(forKey: "requireWakePhrase") {
         didSet { UserDefaults.standard.set(requireWakePhrase, forKey: "requireWakePhrase") }
     }
-    var bubbleVisible = false
+    private var pendingPlayback: (goal: String, until: Date)?
+    var bubbleVisible = false {
+        didSet { if !bubbleVisible { pendingPlayback = nil } }
+    }
     var canHearDock: () -> Bool = { false }
     var onWorkspaceComplete: (() -> Void)?
     private var acceptsSpeech: Bool {
@@ -406,9 +409,11 @@ import SlipstreamCore
         submit(docked: docked)
     }
     func submit(docked: Bool = false) {
-        let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        var input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, work == nil, pending == nil, pendingSteps.isEmpty, phase == "idle" else { return }
         guard ready, !installing else { onShowSetup?(); return }
+        let followUp = pendingPlayback
+        pendingPlayback = nil
         let token = UUID()
         generation = token
         phase = "thinking"
@@ -426,6 +431,11 @@ import SlipstreamCore
                 let catalog = try await WorkspaceExecutor.discover()
                 try Task.checkCancellation()
                 guard generation == token else { return }
+                if let followUp, Date() < followUp.until,
+                   let continued = RequestMenu.continuePlayback(followUp.goal, reply: input, catalog: catalog) {
+                    input = continued
+                    execution = ExecutionSession(objective: input)
+                }
                 let menu = RequestMenu(input, catalog: catalog)
                 let plan = try await runtime.understand(menu, model: model, docked: docked)
                 try Task.checkCancellation()
@@ -450,6 +460,11 @@ import SlipstreamCore
                 case .execute(let steps):
                     let review = ActionGate.needsReview(steps, request: input)
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
+                    return
+                case .choosePlayer:
+                    pendingPlayback = (input, Date().addingTimeInterval(40))
+                    response = "Which player should I use? Say the app or service name."
+                    execution = nil
                     return
                 case .transaction:
                     response = "Which service should I use, and what exactly should I request? Nothing has been ordered or paid for."
@@ -658,6 +673,7 @@ import SlipstreamCore
         }
     }
     func cancel() {
+        pendingPlayback = nil
         generation = UUID(); controlAccess = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
         pending = nil; pendingTarget = nil; phase = "idle"
     }

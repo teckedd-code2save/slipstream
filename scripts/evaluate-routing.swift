@@ -15,15 +15,16 @@ import FoundationNetworking
         let host = ProcessInfo.processInfo.environment["SLIPSTREAM_TEST_PORT"] ?? "11434"
         guard let port = UInt16(host) else { throw RuntimeError.message("Invalid port") }
         let endpoint = URL(string: "http://127.0.0.1:\(port)/api/chat")!
-        func app(_ name: String, actions: [WorkspaceStep.Kind], roles: [WorkspaceStep.Kind] = [], front: Bool = false) -> InstalledTool {
+        func app(_ name: String, actions: [WorkspaceStep.Kind], roles: [WorkspaceStep.Kind] = [], front: Bool = false, media: [String] = []) -> InstalledTool {
             InstalledTool(id: name, name: name, bundleID: "test." + name,
                           location: URL(fileURLWithPath: "/Applications/" + name + ".app"),
-                          pid: front ? 42 : nil, metadata: front ? "front" : "", actions: actions, defaults: roles)
+                          pid: front ? 42 : nil, metadata: front ? "front" : "", actions: actions, defaults: roles, media: media)
         }
         let catalog = ToolCatalog([
             app("Mail", actions: [.open,.compose,.interact], roles: [.compose]),
             app("Google Chrome", actions: [.open,.focus,.hide,.quit,.interact,.search,.play,.visit], roles: [.search], front: true),
             app("JetBrains Rider", actions: [.open,.interact]),
+            app("Media Player", actions: [.open,.interact], media: ["audio", "video"]),
             app("Notes", actions: [.open,.interact])
         ])
         let cases: [(String, [String])] = [
@@ -37,10 +38,11 @@ import FoundationNetworking
             ("Order me some food.", ["transaction"]),
             ("Book me a flight to London", ["transaction"]),
             ("Search for food delivery", ["search Google Chrome"]),
-            ("Play a cooking video", ["play Google Chrome"]),
-            ("Play me an anime.", ["play Google Chrome"]),
-            ("Play me a song", ["play Google Chrome"]),
-            ("Play me a Swift tutorial", ["play Google Chrome"]),
+            ("Play a cooking video", ["interact Media Player"]),
+            ("Play me an anime.", ["interact Media Player"]),
+            ("Play anime on YouTube", ["play Google Chrome"]),
+            ("Play me a song", ["interact Media Player"]),
+            ("Play me a Swift tutorial", ["interact Media Player"]),
             ("Search for juice vote", ["search Google Chrome"]),
             ("What's going on?", ["answer"]),
             ("Open your eyes", ["answer","clarify"]),
@@ -70,6 +72,7 @@ import FoundationNetworking
             switch resolved {
             case .execute(let steps):
                 actual = steps.map { $0.kind.rawValue + " " + $0.app }.joined(separator: ",")
+            case .choosePlayer: actual = "choose player"
             case .transaction: actual = "transaction"
             case .browser(let command, let tool): actual = command.rawValue + " " + tool.name
             case .ignore: actual = "ignore"
@@ -81,11 +84,9 @@ import FoundationNetworking
             var passed = wanted.contains(actual)
             if case .execute(let steps) = resolved, let step = steps.last {
                 switch phrase {
-                case "Play me an anime.": passed = passed && step.query == "anime"
+                case "Play anime on YouTube": passed = passed && step.query == "anime" && step.destination == VideoDestination.host
                 case "Search for food delivery": passed = passed && step.query == "food delivery"
                 case "Search for juice vote": passed = passed && step.query == "juice vote"
-                case "Play me a Swift tutorial": passed = passed && step.query.contains("Swift tutorial")
-                case "Play me a song": passed = passed && step.query.contains("song")
                 default: break
                 }
             }
