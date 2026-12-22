@@ -24,6 +24,7 @@ import SlipstreamCore
         task = Task { [weak self] in
             guard let self else { return }
             var confirmed = 0
+            var waiting = 0
             while !Task.isCancelled {
                 let front = NSWorkspace.shared.frontmostApplication
                 let inSettings = front?.bundleIdentifier == "com.apple.systempreferences"
@@ -43,8 +44,9 @@ import SlipstreamCore
                 case .waiting, .granted:
                     if !visit.enteredSettings { self.finish(); return }
                     if inSettings {
-                        if self.panel == nil || confirmed == 0 && allowed || confirmed > 0 && !allowed {
-                            self.show(access, target: target?.localizedName, allowed: allowed, destination: destination)
+                        waiting = allowed ? 0 : waiting + 1
+                        if self.panel == nil || waiting == 20 || confirmed == 0 && allowed || confirmed > 0 && !allowed {
+                            self.show(access, target: target?.localizedName, allowed: allowed, destination: destination, recovery: waiting >= 20)
                         }
                         if self.panel?.isVisible == false { self.panel?.orderFrontRegardless() }
                         confirmed = allowed ? confirmed + 1 : 0
@@ -84,13 +86,13 @@ import SlipstreamCore
         return true
     }
 
-    private func show(_ access: Access, target: String?, allowed: Bool, destination: PermissionVisit.Destination) {
+    private func show(_ access: Access, target: String?, allowed: Bool, destination: PermissionVisit.Destination, recovery: Bool) {
         let hint: String
         switch access {
         case .microphone: hint = "Turn on Slipstream under Microphone."
         case .screen: hint = "Enable Slipstream under Screen & System Audio Recording. Reopen if prompted."
         case .accessibility where Access.scoped:
-            hint = "Under System & App Protection Override, select Slipstream and allow " + (target ?? "the app you want to control") + "."
+            hint = "Select Slipstream and check access for " + (target ?? "the app you want to control") + ". An existing all-apps grant also works."
         case .accessibility: hint = "Enable Slipstream under Accessibility. Use + to add it from Applications if missing."
         }
         let content = HStack(spacing: 12) {
@@ -98,8 +100,14 @@ import SlipstreamCore
                 .font(.system(size: 18)).foregroundStyle(allowed ? Color.green : lavender)
             VStack(alignment: .leading, spacing: 4) {
                 Text(access.title).font(.headline)
-                Text(allowed ? "Allowed · Returning to Slipstream" : hint)
+                Text(allowed ? "Allowed · Returning to Slipstream" : recovery && access != .microphone
+                     ? "Already enabled? macOS may still list an older build. Reopen the installed copy or replace the old entry with this app." : hint)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if recovery && !allowed && access != .microphone {
+                    Button("Show running copy in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }.controlSize(.small)
+                }
             }
             Spacer(minLength: 0)
             Button("Back") { [weak self] in

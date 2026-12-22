@@ -73,11 +73,13 @@ struct LineRow<Content: View>: View {
     @ObservedObject var state: AssistantState
     private func status(_ access: Access) -> String {
         if !state.permissionEnabled(access) { return "Disabled" }
+        if access == .accessibility && Access.scoped && Access.systemControl { return "All apps" }
         if state.grantedAccess.contains(access) { return "Allowed" }
         if access == .accessibility && Access.scoped { return "Per app" }
         return "Access needed"
     }
     private func detail(_ access: Access) -> String {
+        if access == .accessibility && Access.scoped && Access.systemControl { return "System & App Protection Override" }
         if access == .accessibility && Access.scoped, let pid = state.permissionTarget,
            let name = NSRunningApplication(processIdentifier: pid)?.localizedName {
             return "System & App Protection Override · " + name

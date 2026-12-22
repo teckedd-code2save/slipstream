@@ -8,30 +8,72 @@ final class WorkspaceTests: XCTestCase {
                       pid: nil, metadata: info, actions: actions, defaults: [])
     }
 
-    func testSingleDecisionResolvesNonStandardAppName() throws {
-        let editor = tool("r", "JetBrains Rider", [.open, .interact])
-        let catalog = ToolCatalog([editor, tool("x", "Writer", [.open])])
-        let json = #"{"route":"open","goal":"Rider"}"#
-        let decision = try JSONDecoder().decode(IntentDecision.self, from: Data(json.utf8))
-        let step = try XCTUnwrap(catalog.direct(decision, request: "Open Rider"))
-        XCTAssertEqual(step.kind, .open)
-        XCTAssertEqual(step.tool, editor)
-        XCTAssertNil(catalog.direct(decision, request: "Open Writer"))
-        XCTAssertNil(catalog.direct(.init(route: .quit, goal: "Rider"), request: "Quit Rider"))
-        XCTAssertNil(ToolCatalog([editor, tool("b", "Other Rider", [.open])]).named("Rider"))
-        XCTAssertNil(catalog.direct(.init(route: .conversation, goal: "Rider"), request: "What is Rider?"))
+    private var browser: InstalledTool {
+        InstalledTool(id: "b", name: "Google Chrome", bundleID: "test.Chrome",
+            location: URL(fileURLWithPath: "/Applications/Google Chrome.app"), pid: 12,
+            metadata: "front", actions: [.open, .focus, .quit, .visit, .search, .play], defaults: [.search])
+    }
+
+    private var catalog: ToolCatalog {
+        let mail = InstalledTool(id: "m", name: "Mail", bundleID: "test.Mail",
+            location: URL(fileURLWithPath: "/Applications/Mail.app"), pid: nil,
+            metadata: "mailto", actions: [.open, .compose], defaults: [.compose])
+        return ToolCatalog([mail, browser, tool("r", "JetBrains Rider", [.open, .interact])])
+    }
+
+    func testOnlyBoundTargetsReachExecutor() throws {
+        let menu = RequestMenu("Open Chrome.", catalog: catalog)
+        XCTAssertTrue(menu.choices.contains("open Google Chrome"))
+        XCTAssertEqual(try menu.resolve([.init(action: "open Google Chrome")]),
+                       .execute([WorkspaceStep(kind: .open, tool: browser, query: "")]))
+        for invalid in ["open Open Chrome", "open Mail", "compose Mail", "open your eyes", "quit JetBrains Rider"] {
+            XCTAssertEqual(try menu.resolve([.init(action: invalid)]), .clarify)
+        }
+        XCTAssertEqual(try menu.resolve([.init(action: "open Google Chrome"), .init(action: "compose Mail")]), .clarify)
+        XCTAssertTrue(RequestMenu("Open Rider", catalog: catalog).choices.contains("open JetBrains Rider"))
+        XCTAssertFalse(RequestMenu("Open Rider", catalog: catalog).choices.contains("quit JetBrains Rider"))
+        XCTAssertTrue(ToolCatalog([tool("x","Other Rider",[.open]),tool("y","JetBrains Rider",[.open])]).mentions(in: "Open Rider").isEmpty)
+    }
+
+    func testConversationDoesNotInheritUnrelatedDefaults() throws {
+        for phrase in ["What’s going on?", "open your eyes", "play a tutorial", "Open YouTube in Chrome", "voicemail"] {
+            let menu = RequestMenu(phrase, catalog: catalog)
+            XCTAssertFalse(menu.choices.contains("compose Mail"))
+            XCTAssertFalse(menu.choices.contains("open Mail"))
+            XCTAssertEqual(try menu.resolve([.init(action: "answer")]), .conversation)
+            XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: phrase)]), .clarify)
+        }
+        let draft = RequestMenu("I need to send an email", catalog: catalog)
+        XCTAssertTrue(draft.choices.contains("compose Mail"))
+        XCTAssertEqual(try draft.resolve([.init(action: "open start a blank email")]), .clarify)
+    }
+
+    func testWebTargetsAndLiteralArguments() throws {
+        let site = RequestMenu("Open YouTube in Chrome", catalog: catalog)
+        guard case .execute(let visit) = try site.resolve([.init(action: "visit Google Chrome")])
+            else { return XCTFail("Expected a website") }
+        XCTAssertEqual(visit.first?.searchURL?.absoluteString, "https://www.youtube.com/")
+        let request = "Search for juice vote"
+        let menu = RequestMenu(request, catalog: catalog)
+        guard case .execute(let steps) = try menu.resolve([.init(action: "search Google Chrome", text: "search for information about juice vote")])
+            else { return XCTFail("Expected the original search terms") }
+        XCTAssertEqual(steps.first?.query, "juice vote")
+        XCTAssertFalse(ActionGate.needsReview(steps, request: request))
+        XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: "something unrelated")]), .clarify)
+        for topic in ["a song", "a Swift tutorial"] {
+            let video = RequestMenu("Play me " + topic, catalog: catalog)
+            XCTAssertEqual(try video.resolve([.init(action: "play Google Chrome", text: topic)]),
+                           .execute([WorkspaceStep(kind: .play, tool: browser, query: topic)]))
+        }
     }
 
     func testPlaybackUsesRegisteredBrowserAndVerifiesDocument() throws {
-        let browser = InstalledTool(id: "b", name: "Orbit", bundleID: "test.b",
-            location: URL(fileURLWithPath: "/Applications/Orbit.app"), pid: nil,
-            metadata: "", actions: [.search, .play], defaults: [.search])
-        let catalog = ToolCatalog([browser])
         let request = "Play me a YouTube video."
-        let step = try XCTUnwrap(catalog.direct(.init(route: .play, goal: ""), request: request))
-        XCTAssertEqual(step.tool, browser)
-        XCTAssertFalse(ActionGate.needsReview([step], request: request))
-        XCTAssertNil(catalog.direct(.init(route: .play, goal: ""), request: "Play a local file"))
+        let menu = RequestMenu(request, catalog: catalog)
+        guard case .execute(let steps) = try menu.resolve([.init(action: "play Google Chrome")])
+            else { return XCTFail("Expected a video") }
+        XCTAssertEqual(steps.first?.tool, browser)
+        XCTAssertFalse(ActionGate.needsReview(steps, request: request))
         let results = try XCTUnwrap(VideoDestination.results("Swift + UI"))
         XCTAssertTrue(VideoDestination.isResults(results, for: "Swift + UI"))
         XCTAssertFalse(VideoDestination.isResults(results, for: "Something else"))

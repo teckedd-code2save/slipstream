@@ -57,6 +57,7 @@ final class BubblePanel: NSPanel {
                 (self.state.settingsTab == "Privacy" ? .privacy : .settings))
         }
         state.onShowBubble = { [weak self] in self?.showBubble() }
+        state.onWorkspaceComplete = { [weak self] in self?.dismissBubble() }
         state.onShowSettings = { [weak self] in self?.showSettings() }
         state.onShowSetup = { [weak self] in self?.showSetup() }
         state.onReady = { [weak self] in
@@ -241,6 +242,7 @@ final class BubblePanel: NSPanel {
     func showBubble() {
         if panel?.isVisible == true { return }
         state.bubbleVisible = true
+        state.expectSpeech()
         dock?.orderOut(nil)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {

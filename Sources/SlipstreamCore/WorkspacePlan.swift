@@ -7,12 +7,13 @@ public struct PlannedStep: Decodable, Sendable {
 }
 
 public struct WorkspaceStep: Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, compose, interact, play }
+    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, compose, interact, play, visit }
     public let kind: Kind
     public let tool: InstalledTool
     public let query: String
     public var app: String { tool.name }
     public var summary: String {
+        if kind == .visit { return "Open YouTube in " + app }
         if kind == .play { return "Find a video in " + app + (query.isEmpty ? "" : " · " + query) }
         if kind == .compose { return "Open a blank draft in \(app)" }
         if kind == .interact { return "Open \(app) and inspect its controls" }
@@ -20,6 +21,7 @@ public struct WorkspaceStep: Equatable, Sendable {
         return "\(kind.rawValue.capitalized) \(app)"
     }
     public var searchURL: URL? {
+        if kind == .visit { return VideoDestination.home }
         if kind == .play { return VideoDestination.results(query) }
         guard kind == .search, !query.isEmpty else { return nil }
         var url = URLComponents(string: "https://www.google.com/search")
@@ -33,6 +35,7 @@ public struct WorkspaceStep: Equatable, Sendable {
 /// Web playback adapter. The browser is discovered from Launch Services.
 /// Only accept a video from the exact results document we opened.
 public enum VideoDestination {
+    public static let home = URL(string: "https://www.youtube.com/")!
     public static func supports(_ request: String) -> Bool {
         Phrases.contains(request, ["youtube", "you tube"])
     }
@@ -72,7 +75,7 @@ public enum ActionGate {
             switch step.kind {
             case .quit, .hide:
                 return !Phrases.contains(request, [step.app]) &&
-                    !Phrases.contains(request, [String(step.app.split(separator: " ").first ?? step.app[...])])
+                    !Phrases.contains(request, [String(step.app.split(separator: " ").last ?? step.app[...])])
             case .search, .play:
                 if step.kind == .play && step.query.isEmpty { return false }
                 return request.range(of: step.query, options: .caseInsensitive) == nil

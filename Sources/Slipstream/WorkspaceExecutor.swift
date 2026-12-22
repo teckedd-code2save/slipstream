@@ -35,7 +35,7 @@ import SlipstreamCore
         return paths
     }
 
-    static func discover(hint: String = "") async throws -> ToolCatalog {
+    static func discover() async throws -> ToolCatalog {
         let running = workspace.runningApplications.filter { !$0.isTerminated && $0.activationPolicy == .regular }
         let processes = running.compactMap { app -> (URL, Int32)? in
             guard let url = app.bundleURL else { return nil }
@@ -48,11 +48,6 @@ import SlipstreamCore
         let front = workspace.frontmostApplication?.processIdentifier
         let ownID = Bundle.main.bundleIdentifier
         var candidates = await applicationLocations()
-        // Ask Launch Services about registered installations outside Applications.
-        if !hint.isEmpty, hint.count < 100, !hint.contains("/"), !hint.contains(":"),
-           let path = workspace.fullPath(forApplication: hint) {
-            candidates.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath())
-        }
         if let browser { candidates.insert(browser) }
         if let mail { candidates.insert(mail) }
         let locations = candidates.union(browsers).union(mailers).union(processes.map { $0.0 })
@@ -78,7 +73,7 @@ import SlipstreamCore
                     actions += [.focus, .hide]
                     if identifier != "com.apple.finder" { actions.append(.quit) }
                 }
-                if browsers.contains(url) || url == browser { actions += [.search, .play] }
+                if browsers.contains(url) || url == browser { actions += [.search, .play, .visit] }
                 if mailers.contains(url) || url == mail { actions.append(.compose) }
                 if url == browser { defaults.append(.search) }
                 if url == mail { defaults.append(.compose) }
@@ -111,7 +106,7 @@ import SlipstreamCore
               let exe = bundle.executableURL, FileManager.default.isExecutableFile(atPath: exe.path) else {
             throw RuntimeError.message("The selected app changed. Ask again.")
         }
-        if step.kind == .search || step.kind == .play || step.kind == .compose {
+        if step.kind == .search || step.kind == .play || step.kind == .visit || step.kind == .compose {
             let resource = step.kind == .compose ? draft : web
             guard workspace.urlForApplication(toOpen: resource)?.resolvingSymlinksInPath() == url || workspace.urlsForApplications(toOpen: resource).contains(where: { $0.resolvingSymlinksInPath() == url }) else {
                 throw RuntimeError.message("The selected app no longer handles this request.")
@@ -140,12 +135,16 @@ import SlipstreamCore
             let name = url.deletingPathExtension().lastPathComponent
             do {
                 switch step.kind {
-                case .compose, .search, .play, .open, .interact:
+                case .compose, .search, .play, .open, .interact, .visit:
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
                     if let link = step.kind == .compose ? draft : step.searchURL {
                         let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("The selected app exited.") }
+                        if step.kind == .visit {
+                            results.append("Opened YouTube in " + name + ".")
+                            continue
+                        }
                         if step.kind == .play {
                             results.append("Opened video results in " + name + ".")
                             continue

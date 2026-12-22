@@ -18,10 +18,23 @@ enum Access: String, CaseIterable, Identifiable {
     static var scoped: Bool { targetKey != nil || ProcessInfo.processInfo.isOperatingSystemAtLeast(
         OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) }
 
+    // Some versions of macOS separate all-apps control from legacy AX trust.
+    // Query the explicit scope without prompting or requesting additional access.
+    @MainActor static var systemControl: Bool {
+        if AXIsProcessTrusted() { return true }
+        guard let targetKey, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                                "kAXTrustedCheckTargetAllApplications") else { return false }
+        let all = symbol.assumingMemoryBound(to: Unmanaged<AnyObject>?.self).pointee?.takeUnretainedValue()
+        guard let all else { return false }
+        let options: [String: Any] = [targetKey: all, kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false]
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
     @MainActor static func canControl(_ pid: pid_t?, prompt: Bool = false) -> Bool {
         guard let pid, pid != ProcessInfo.processInfo.processIdentifier,
               let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let id = app.bundleIdentifier else { return false }
+        if systemControl { return true }
         var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
         if let targetKey { options[targetKey] = id }
         if AXIsProcessTrustedWithOptions(options as CFDictionary) { return true }
@@ -34,7 +47,8 @@ enum Access: String, CaseIterable, Identifiable {
     }
 
     @MainActor static var screenKitAuthorized = false
-    @MainActor static func refreshScreen() async {
+    // ScreenCaptureKit enumeration can display a consent sheet. Only a Grant click may initiate it.
+    @MainActor private static func requestScreen() async {
         if CGPreflightScreenCaptureAccess() { screenKitAuthorized = false; return }
         do {
             _ = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -49,7 +63,7 @@ enum Access: String, CaseIterable, Identifiable {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         case .screen: return CGPreflightScreenCaptureAccess() || Self.screenKitAuthorized
-        case .accessibility: return AXIsProcessTrusted()
+        case .accessibility: return Self.systemControl
         }
     }
     @MainActor func request(target: pid_t? = nil) async {
@@ -59,7 +73,7 @@ enum Access: String, CaseIterable, Identifiable {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
             else { openSettings() }
         case .screen:
-            await Self.refreshScreen()
+            await Self.requestScreen()
             if !granted { openSettings() }
         case .accessibility:
             if let target, Self.canControl(target, prompt: true) { return }

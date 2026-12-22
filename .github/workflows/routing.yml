@@ -1,0 +1,26 @@
+name: Local model routing examples
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/SlipstreamCore/RequestPlan.swift'
+      - 'scripts/evaluate-routing.swift'
+      - '.github/workflows/routing.yml'
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build decision evaluation
+        run: swiftc Sources/SlipstreamCore/*.swift scripts/evaluate-routing.swift -o /tmp/evaluate-routing
+      - name: Start local inference
+        run: |
+          docker run -d --name model -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 ollama/ollama:0.40.10
+          curl --retry 8 --retry-connrefused --fail http://127.0.0.1:11434/api/version
+          docker exec model ollama pull qwen2.5:1.5b
+      - name: Evaluate the Essential profile on synthetic app data
+        run: /tmp/evaluate-routing qwen2.5:1.5b

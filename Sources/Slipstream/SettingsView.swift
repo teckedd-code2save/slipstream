@@ -81,14 +81,12 @@ struct SettingsView: View {
                 }
             }
             GlassGroup {
-                LineRow(title:"Fast decisions · Qwen 0.5B") {
-                    if state.installedModels.contains(ModelProfile.router.model) {
+                if state.installedModels.contains(ModelProfile.router.model) {
+                    LineRow(title:"Unused Qwen 0.5B") {
                         Button("Remove") { removal = .router }.disabled(state.installing || state.work != nil)
-                    } else {
-                        Button("Install with profile (~400 MB)") { state.install() }.disabled(state.installing || state.work != nil)
                     }
+                    Divider()
                 }
-                Divider()
                 LineRow(title:"Whisper Base") { Text(state.whisperReady ? "Installed" : "Not installed").foregroundStyle(.secondary) }
             }
             GlassGroup {

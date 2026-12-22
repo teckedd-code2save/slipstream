@@ -1,16 +1,5 @@
 import Foundation
 
-/// A single short model decision can bind a native action. Only compound or
-/// ambiguous tasks need the larger planner. The model never supplies paths.
-public struct IntentDecision: Decodable, Sendable {
-    public enum Route: String, Codable, CaseIterable, Sendable {
-        case open, focus, hide, quit, compose, search, play, controls, workspace, conversation
-    }
-    public let route: Route
-    public let goal: String
-    public init(route: Route, goal: String) { self.route = route; self.goal = goal }
-}
-
 /// Immutable identity and capabilities observed on this Mac for one request.
 public struct InstalledTool: Equatable, Sendable {
     public let id: String
@@ -54,8 +43,7 @@ public struct ToolCatalog: Sendable {
             let names = tokens(tool.name)
             var score = names.intersection(terms).count * 10
             if !names.isEmpty && names.isSubset(of: terms) { score += 50 }
-            if !tool.defaults.isEmpty { score += 8 }
-            if tool.pid != nil { score += 3 }
+            if score > 0 && tool.pid != nil { score += 3 }
             score += tokens(tool.metadata + " " + tool.bundleID).intersection(terms).count * 2
             return (tool, score)
         }
@@ -88,31 +76,32 @@ public struct ToolCatalog: Sendable {
         return live.count == 1 ? live.first : nil
     }
 
-    public func direct(_ decision: IntentDecision, request: String) -> WorkspaceStep? {
-        guard let kind = WorkspaceStep.Kind(rawValue: decision.route.rawValue) else { return nil }
-        let value = decision.goal.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selected: InstalledTool?
-        var query = ""
-        switch kind {
-        case .compose, .search, .play:
-            if kind == .play && !VideoDestination.supports(request) { return nil }
-            if kind != .compose { query = value }
-            if kind == .play && !value.isEmpty && !request.localizedCaseInsensitiveContains(value) {
-                return nil
+    /// Resolve explicit references from the user's words, never a generated app name.
+    /// Prefer the longest span and reject ties rather than picking by list order.
+    public func mentions(in request: String) -> [InstalledTool] {
+        let tokens = RequestWords.tokens(request)
+        var candidates: [(Range<Int>, InstalledTool)] = []
+        for tool in tools {
+            for name in [tool.name, tool.location.deletingPathExtension().lastPathComponent] {
+                let parts = RequestWords.tokens(name)
+                for i in parts.indices {
+                    let suffix = parts[i...]
+                    guard i == 0 || suffix.joined().count >= 3 else { continue }
+                    for start in tokens.indices where tokens[start...].starts(with: suffix) {
+                        candidates.append((start..<(start + suffix.count), tool))
+                    }
+                }
             }
-            let role: WorkspaceStep.Kind = kind == .play ? .search : kind
-            let explicit = tools.filter { candidate in
-                candidate.actions.contains(kind) && request.localizedCaseInsensitiveContains(candidate.name)
-            }
-            if explicit.count > 1 { return nil }
-            selected = explicit.first ?? tools.first(where: { $0.defaults.contains(role) })
-        case .open, .focus, .quit, .hide:
-            guard !value.isEmpty, request.localizedCaseInsensitiveContains(value) else { return nil }
-            selected = named(value)
-        case .interact: return nil
         }
-        guard let tool = selected, tool.actions.contains(kind) else { return nil }
-        return WorkspaceStep(kind: kind, tool: tool, query: query)
+        var found: [InstalledTool] = []
+        var used = Set<Int>()
+        for (range, tool) in candidates.sorted(by: { $0.0.count > $1.0.count }) where used.isDisjoint(with: range) {
+            let literal = tokens[range].joined(separator: " ")
+            guard named(literal)?.id == tool.id else { continue }
+            used.formUnion(range)
+            if !found.contains(tool) { found.append(tool) }
+        }
+        return found
     }
 
     public func bind(_ plan: [PlannedStep]) throws -> [WorkspaceStep] {
