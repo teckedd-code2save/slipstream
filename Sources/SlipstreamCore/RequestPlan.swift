@@ -227,7 +227,7 @@ public struct RequestMenu: Sendable {
                 "messages": [["role":"system", "content": instructions], ["role":"user", "content":input]]])
             try Task.checkCancellation()
             let fields = try JSONDecoder().decode([String:String].self, from: result)
-            guard let host = fields["host"]?.lowercased(), WebOrigin.url(host) != nil,
+            guard let host = fields["host"]?.lowercased(), WebOrigin.url(host) != nil, namesHost(host),
                   let section = fields["section"]?.lowercased(), !section.isEmpty,
                   (" " + RequestWords.tokens(input).joined(separator: " ") + " ").contains(" " + section + " ") else { return .clarify }
             let step = PlannedStep(kind: .inspectSite, toolID: browser.id, query: section, destination: host)
@@ -404,6 +404,14 @@ public struct RequestMenu: Sendable {
             plan.append(PlannedStep(kind: step.kind, toolID: step.tool.id, query: query, destination: step.destination))
         }
         return .execute(try catalog.bind(plan))
+    }
+
+    /// A proposed service must be named in the request. Syntactic validity
+    /// alone would let an idiom such as "Open your eyes" invent a website.
+    private func namesHost(_ host: String) -> Bool {
+        let labels = host.lowercased().split(separator: ".").map(String.init).filter { $0 != "www" }
+        guard labels.count >= 2, let service = labels.dropLast().last else { return false }
+        return RequestWords.tokens(input).contains(service)
     }
 
     /// A destination already bound to this operation cannot also be a

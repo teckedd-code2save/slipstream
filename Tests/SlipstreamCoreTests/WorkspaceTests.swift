@@ -221,6 +221,15 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    @MainActor func testAccountHostMustBeNamedInRequest() async throws {
+        var responses = [#"{"choice":"command"}"#, #"{"choice":"account"}"#,
+                         #"{"host":"www.abcde.com","section":"Open your eyes"}"#]
+        let result = try await RequestMenu("Open your eyes", catalog: catalog).decide(model: "test") { _ in
+            Data(responses.removeFirst().utf8)
+        }
+        XCTAssertEqual(result, .clarify)
+    }
+
     @MainActor func testPersonalSectionsRequireBoundOriginAndLiteralSection() async throws {
         let input = "Help check my notifications on X"
         var responses = [#"{"choice":"command"}"#, #"{"choice":"search"}"#, #"{"choice":"account"}"#,
