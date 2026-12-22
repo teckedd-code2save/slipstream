@@ -4,7 +4,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Compare three native surfaces to approved reference: glass transparency, S mark, colors, hierarchy, no permanent dashboard. Test light/dark and reduced motion, multiple displays, external keyboard.
 - Verify the default hotkey; change shortcut, test menu fallback. Test launch-at-login and quit.
 - Confirm real detected RAM, architecture, disk capacity. Disconnect network during a model download, restart and resume. Verify checksum failure and insufficient disk errors. Install and run the selected model, then disconnect networking and run text/vision.
-- Deny microphone and screen permissions, ensure errors are honest. Grant microphone, start a listening session, speak and pause: partial captions should appear and the utterance should auto-submit without clicking. Verify speech output, automatic resumption, wake phrase with the bubble hidden, stop from the menu, permission revocation, sleep/lock interruption, and the absence of audio files. Repeat with on-device Apple Speech unavailable and Whisper installed.
+- Deny microphone and screen permissions, ensure errors are honest. Grant microphone, start a listening session, speak and pause: partial captions should appear and the utterance should auto-submit without clicking. Verify silent replies, automatic resumption, wake phrase with the bubble hidden, stop from the menu, permission revocation, sleep/lock interruption, and the absence of audio files. Repeat with on-device Apple Speech unavailable and Whisper installed.
 - Open a benign app like TextEdit. Enable screen context and ask what is visible; check OCR/vision against the actual window. Test permission revocation.
 - Use a benign labeled text field or button, review the proposed action and say cancel. Repeat and say confirm. Also test button-based confirmation. Change the target/window before confirming: stale action must fail. Test secure fields do not become targets.
 - Interrupt a text task, record/transcribe, or stop during install; no late UI response or computer action should occur.
@@ -14,12 +14,22 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 ## Window interaction regression (physical Mac)
 - After setup, check for a compact top-center dock when listening. Click it or use the shortcut and verify the panel expands below the menu bar.
 - Speak softly and loudly. Check that the waveform follows the input, settles on silence and respects Reduce Motion. Verify placement after switching displays.
-- Escape, the close button and repeated hotkey dismiss the bubble; clicking any other app or switching apps dismisses it without swallowing the click.
+- Escape, the S mark and repeated hotkey dismiss the bubble; clicking any other app or switching apps dismisses it without swallowing the click.
 - Open Settings or Setup while the bubble is visible: the bubble disappears, settings controls and tabs respond, and closing/minimizing does not resurrect it.
 - Open and dismiss expanded responses; check no large invisible panel intercepts clicks beneath the glass.
 - Click inside the expanded panel to type or confirm. Check that no microphone playback or stop buttons appear and that replies stay silent.
 
+## Permission handoff
+
+- From Setup → Permissions, open Microphone settings. Confirm the guide appears without taking focus. Choose Back without granting and verify the same step is selected and access remains off.
+- Grant Microphone from Settings → Privacy. Check for a green acknowledgement, automatic return to Privacy and live input when listening on launch is enabled. Opening General must keep the waveform active.
+- Grant Screen & System Audio Recording. If macOS requests a relaunch, verify the same step appears once on reopening. Capture a window and compare the result to the permission row.
+- On a Mac with per-app grants, allow one target and leave a second unapproved. Confirm the status follows the intended app and the unapproved one receives no interaction. Repeat on an older Mac using global Accessibility.
+- Switch to another app during a grant. Verify the guide yields focus. Return to System Settings and finish the grant. Repeat with a previously installed ad-hoc copy replaced in Applications.
+
 ## Voice, routing and workspace actions
+
+- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without a second planning request. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination.
 
 - Install the fast decision model in Models. Test with and without it and check no network requests are made for inference.
 - Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.

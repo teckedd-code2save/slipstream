@@ -36,7 +36,7 @@ Slipstream is an **early developer preview**, not a production-validated autonom
 
 ## Architecture
 
-Spoken and typed requests go to the same decision model. For an app task, Slipstream inspects this Mac and gives the planner a fresh catalog of available tools.
+Spoken and typed requests go to the same decision model. For an app task, Slipstream matches the decision to apps and handlers on this Mac. A clear match goes straight to validation. The planner handles requests that need more steps.
 
 ```mermaid
 flowchart TD
@@ -44,7 +44,8 @@ flowchart TD
     B -->|Question| C[Text reply]
     B -->|App task| D[Discover installed apps and handlers]
     B -->|Current window| E[Read available controls]
-    D --> F[Local planner]
+    D -->|One clear match| G
+    D -->|Needs planning| F[Local planner]
     E --> F
     F --> G{Validate target and action}
     G -->|Allowed| H[Run through macOS]
@@ -63,7 +64,7 @@ The planner can select the current default mail handler and request a blank draf
 
 ## Get started
 
-1. Choose Apple Silicon or Intel on the [download page](https://slipstream-dun.vercel.app/#downloads). [Build 188c41a2d700](https://github.com/teckedd-code2save/slipstream/releases/tag/preview-188c41a2d700) includes the new voice dock and persistent S icon.
+1. Choose Apple Silicon or Intel on the [download page](https://slipstream-dun.vercel.app/#downloads). The [release list](https://github.com/teckedd-code2save/slipstream/releases) includes both DMGs and their checksums. Match the revision in the filename to the S menu after launch.
 2. Move Slipstream to Applications and open it. Requires macOS 14 or later.
 3. Choose the recommended local model, download and verify it, then grant only the permissions you want.
 4. Say **Hey Slippy** or use **Option + Space** to expand the dock.
@@ -97,9 +98,17 @@ Web searches send your query to Google through the specified browser or your def
 
 - Listening defaults on after setup with microphone permission. Say **“Hey Slippy”**, **“Slippy”**, **“Hey Slipstream”** or **“Slipstream”**, alone or followed by a request. The compact dock shows audio levels. The expanded panel accepts speech without a wake word and submits after a pause.
 - Say “confirm” or “cancel” for a pending action, or “stop” to interrupt. Use the menu bar to stop listening, and Settings → Voice to turn off listening on launch.
-- Window context defaults on for voice and text when permission is available. The window icon and **Settings → Voice** share one saved preference. Turning it off stops any window stream. Continuous streaming remains opt-in.
-- The panel docks at the top center. Escape, the close button or an outside click collapses it while listening continues.
-- For control interaction, grant **Privacy & Security → Accessibility**. System & App Protection Override is unnecessary.
+- Window context defaults on for voice and text when permission is available. Manage it in **Settings → Voice**. Turning it off stops any window stream. Continuous streaming remains opt-in.
+- The panel docks at the top center. Escape, the S mark or an outside click collapses it while listening continues.
+- Opening Settings keeps listening active. Speech appears in the pill as you talk. Use the S menu to pause listening.
+
+### Grant access
+
+In Setup or Settings, choose **Grant** for the capability you want. If macOS opens System Settings, a floating guide follows that permission. When macOS confirms access, Slipstream returns to the same step. **Back** returns without changing your grant. If macOS asks to quit and reopen, Slipstream remembers the step for up to ten minutes.
+
+- **Microphone** enables voice input. The orange microphone indicator belongs to macOS.
+- **Screen & System Audio Recording** enables window capture. If macOS requests a relaunch, reopen the installed copy in Applications.
+- **App control** uses **System & App Protection Override** on Macs with per-app permissions. Select Slipstream and allow the intended app. On older systems use **Privacy & Security → Accessibility**. A scoped grant may apply to just one app. Launching an app or opening a web search works without granting desktop control.
 
 ## Local models
 
