@@ -22,7 +22,7 @@ flowchart TD
 
 ## From voice to a request
 
-After setup, the default launch preference starts listening with microphone permission. The top-center waveform is optional. Whisper reads 16 kHz mono audio, revises partial captions and marks an utterance final after a pause. On-device Apple Speech is available in Voice settings. Only final utterances can start work.
+After setup, the default launch preference starts listening with microphone permission. The top-center waveform is optional. Whisper reads 16 kHz mono audio, updates captions with greedy decoding and uses beam search for final speech after a pause. On-device Apple Speech is available in Voice settings. Only final utterances can start work.
 
 Speech works directly while the panel is open. The background wake phrase is optional. Setup and Settings suppress unaddressed background requests. An optional “Hey Slippy” / “Slippy” / “Hey Slipstream” / “Slipstream” prefix is stripped before submission. Saying just the wake word opens the panel without submitting. Stop and review commands remain available during a task. Replies and review prompts are visual. The menu bar controls the listening session, and sleep suspends capture.
 
@@ -41,7 +41,7 @@ App discovery caches app locations for 60 seconds. It refreshes running apps and
 
 Window streaming is optional. The default is per-request context with permission. Conversation requests have no control candidates. The planner receives the request and app metadata independently of screenshots and OCR.
 
-Only a matching goal enables search or playback. Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. Playback depends on the browser's autoplay policy.
+Only a matching goal enables search or playback. Web playback uses YouTube. A named browser takes priority, followed by a browser in the foreground and the system default. Opening the site and playing media are separate actions. When the browser exposes a matching results page and a valid video link through Accessibility, Slipstream can follow the link. After navigation it checks the selected video’s player through Accessibility. If the player shows Play, it can press once and look for Pause. Missing evidence leaves playback unverified.
 
 ## Permissions
 

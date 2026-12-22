@@ -13,6 +13,15 @@ public enum InstantCommand {
     // Match a whole command. A partial match must never start a subtask.
     public static func plan(_ input: String, catalog: ToolCatalog) -> RequestPlan? {
         let line = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        // A request for instructions has no authority to change the desktop.
+        // Keep this conservative even when the local model reads the verb as a task.
+        let tokens = RequestWords.tokens(line)
+        let questions = ["how do i", "how can i", "how should i", "how to", "how would i",
+                         "can you explain", "what happens if", "what is", "what are"]
+        if questions.contains(where: { tokens.starts(with: RequestWords.tokens($0)) }) {
+            return .conversation
+        }
         guard line.count <= 120, !line.contains("?"), !line.contains("\n") else { return nil }
         var words = line.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
             .split(whereSeparator: \.isWhitespace).map(String.init)

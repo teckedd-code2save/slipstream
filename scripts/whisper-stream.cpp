@@ -71,7 +71,9 @@ int main(int argc, char **argv) {
     if (argc != 2 && argc != 3) return 2;
     auto *ctx = whisper_init_from_file_with_params(argv[1], whisper_context_default_params());
     if (!ctx) return 3;
-    auto p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    auto p = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
+    p.beam_search.beam_size = 3;
+    p.greedy.best_of = 1;
     p.n_threads = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
     p.print_realtime = p.print_progress = p.print_timestamps = p.print_special = false;
     p.no_context = p.no_timestamps = p.suppress_nst = true;
@@ -89,6 +91,9 @@ int main(int argc, char **argv) {
         auto &v = frame.pcm;
         // Leave ample room for normal speech while bounding runaway decoding
         // on a short burst of noise. Never issue a truncated final as a command.
+        // Greedy updates keep the waveform responsive. Reconsider the full
+        // utterance with multiple hypotheses before committing an instruction.
+        p.strategy = frame.kind == 'P' ? WHISPER_SAMPLING_GREEDY : WHISPER_SAMPLING_BEAM_SEARCH;
         p.max_tokens = 24 + int(v.size() / 1600);
         if (v.size() < 16000) v.resize(16000,0);
         if (whisper_full(ctx,p,v.data(),int(v.size())) != 0) std::exit(6);

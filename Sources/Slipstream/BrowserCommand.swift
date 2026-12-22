@@ -31,7 +31,7 @@ extension BrowserCommand {
               }), let window = Desktop.focusedWindow(pid) else {
             throw RuntimeError.message("I need control of the original browser window for this shortcut.")
         }
-        let before = try await Desktop.collect(pid: pid, withVision: false, includeScreen: true, allowScreen: false)
+        let before = try await Desktop.collect(pid: pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
         try Task.checkCancellation()
         let (code, flags) = shortcut
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
@@ -46,7 +46,7 @@ extension BrowserCommand {
         up.postToPid(pid)
         try await Task.sleep(nanoseconds: 300_000_000)
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, Access.canControl(pid),
-           let after = try? await Desktop.collect(pid: pid, withVision: false, includeScreen: true, allowScreen: false),
+           let after = try? await Desktop.collect(pid: pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true),
            before.text != after.text {
             return "Sent “\(rawValue)” to \(tool.name). The window changed."
         }

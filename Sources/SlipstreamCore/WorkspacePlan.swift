@@ -58,6 +58,16 @@ public enum VideoDestination {
         url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil &&
             ["www.youtube.com", "youtube.com"].contains(url.host?.lowercased() ?? "")
     }
+    public enum PlayerState: Equatable, Sendable { case playing, paused }
+    public static func playerState(document: URL, expected: URL, button: String) -> PlayerState? {
+        guard let video = watch(document), video == expected else { return nil }
+        switch button.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "play (k)", "play": return .paused
+        case "pause (k)", "pause": return .playing
+        default: return nil
+        }
+    }
+
     public static func watch(_ url: URL) -> URL? {
         guard trusted(url), url.path == "/watch",
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "v" })?.value,

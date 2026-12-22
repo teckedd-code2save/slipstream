@@ -31,9 +31,12 @@ final class WorkspaceTests: XCTestCase {
         }
         XCTAssertEqual(InstantCommand.plan("Next tab", catalog: catalog), .browser(.nextTab, browser))
         XCTAssertEqual(InstantCommand.plan("Open a new tab", catalog: catalog), .browser(.newTab, browser))
-        for text in ["Open Chrome then order dinner", "How do I quit Chrome?", "Don't open Rider",
+        for text in ["Open Chrome then order dinner", "Don't open Rider",
                      "Go back to the inbox", "Open your eyes", "Next tab?", "Order me some food"] {
             XCTAssertNil(InstantCommand.plan(text, catalog: catalog))
+        }
+        for question in ["How do I quit Chrome?", "How can I delete a file?", "What happens if I close Rider?"] {
+            XCTAssertEqual(InstantCommand.plan(question, catalog: catalog), .conversation)
         }
         XCTAssertNil(InstantCommand.plan("Reload", catalog: ToolCatalog([tool("x","Editor",[.open])])))
     }
@@ -56,12 +59,12 @@ final class WorkspaceTests: XCTestCase {
     }
 
     @MainActor func testReadOnlyVoteStopsBeforeCatalogOrTools() async throws {
-        let menu = RequestMenu("How do I quit Chrome?", catalog: catalog)
+        let menu = RequestMenu("Why is Chrome slow?", catalog: catalog)
         var calls = 0
         let result = try await menu.decide(model: "test") { body in
             calls += 1
             let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
-            XCTAssertEqual(messages.last?["content"], "How do I quit Chrome?")
+            XCTAssertEqual(messages.last?["content"], "Why is Chrome slow?")
             XCTAssertFalse(messages.description.contains("Google Chrome"))
             return Data(#"{"choice":"question"}"#.utf8)
         }
@@ -149,6 +152,17 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertEqual(try video.resolve([.init(action: "play Google Chrome", text: topic)]),
                            .execute([WorkspaceStep(kind: .play, tool: browser, query: topic)]))
         }
+    }
+
+    func testPlayerEvidenceIsBoundToSelectedVideo() throws {
+        let video = try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh123"))
+        let other = try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh456"))
+        XCTAssertEqual(VideoDestination.playerState(document: video, expected: video, button: "Play (k)"), .paused)
+        XCTAssertEqual(VideoDestination.playerState(document: video, expected: video, button: "Pause (k)"), .playing)
+        XCTAssertNil(VideoDestination.playerState(document: other, expected: video, button: "Pause (k)"))
+        XCTAssertNil(VideoDestination.playerState(document: video, expected: video, button: "Play all"))
+        let results = try XCTUnwrap(VideoDestination.results("tutorial"))
+        XCTAssertNil(VideoDestination.playerState(document: results, expected: video, button: "Play"))
     }
 
     func testPlaybackUsesRegisteredBrowserAndVerifiesDocument() throws {

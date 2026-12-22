@@ -166,18 +166,75 @@ enum Desktop {
                   Access.canControl(pid) else { return fallback }
             _ = try await NSWorkspace.shared.open([link], withApplicationAt: browser,
                                                   configuration: NSWorkspace.OpenConfiguration())
-            return "Opened the video. Playback depends on your browser’s autoplay settings."
+            return try await followPlayback(link, pid: pid)
         }
         return fallback
     }
 
-    private static func findVideo(window: AXUIElement, pid: pid_t, query: String) async -> URL? {
-        func address(_ element: AXUIElement, _ key: String) -> URL? {
-            guard let value = attribute(element, key) else { return nil }
-            if let url = value as? URL { return url }
-            if let text = value as? String { return URL(string: text) }
-            return nil
+    private static func address(_ element: AXUIElement, _ key: String) -> URL? {
+        guard let value = attribute(element, key) else { return nil }
+        if let url = value as? URL { return url }
+        if let text = value as? String { return URL(string: text) }
+        return nil
+    }
+
+    private struct Player {
+        let document: AXUIElement
+        let button: AXUIElement
+        let state: VideoDestination.PlayerState
+    }
+
+    // Re-observe the selected video after navigation. Only press a verified
+    // play control once, never send a blind space key or toggle a playing video.
+    @MainActor private static func followPlayback(_ video: URL, pid: pid_t) async throws -> String {
+        var pressed = false
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: 300_000_000)
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  Access.canControl(pid) else { break }
+            guard let window = focusedWindow(pid),
+                  let player = await findPlayer(window, video: video) else { continue }
+            try Task.checkCancellation()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  Access.canControl(pid), let current = focusedWindow(pid), CFEqual(current, window),
+                  address(window, "AXDocument").map({ VideoDestination.watch($0) == video }) ?? true,
+                  let document = address(player.document, "AXURL") ?? address(window, "AXDocument"),
+                  let fresh = VideoDestination.playerState(document: document, expected: video,
+                                                          button: targetLabel(player.button)),
+                  fresh == player.state else { continue }
+            if fresh == .playing { return "The video player shows playback is active." }
+            guard !pressed, (attribute(player.button, kAXEnabledAttribute) as? Bool) != false else { continue }
+            pressed = true
+            if AXUIElementPerformAction(player.button, kAXPressAction as CFString) != .success { break }
         }
+        return "I opened the video link but couldn’t verify playback."
+    }
+
+    private static func findPlayer(_ window: AXUIElement, video: URL) async -> Player? {
+        let deadline = Date().addingTimeInterval(0.6)
+        var stack: [(AXUIElement, AXUIElement?)] = [(window, nil)]
+        var visited = 0
+        while let (node, parent) = stack.popLast(), visited < 1500, Date() < deadline {
+            if Task.isCancelled { return nil }
+            visited += 1
+            let role = string(node, kAXRoleAttribute)
+            var page = parent
+            if role == "AXWebArea" {
+                guard let url = address(node, "AXURL") ?? address(window, "AXDocument"),
+                      VideoDestination.watch(url) == video else { continue }
+                page = node
+            } else if let page, role == "AXButton",
+                      let state = VideoDestination.playerState(document: video, expected: video, button: targetLabel(node)) {
+                return Player(document: page, button: node, state: state)
+            }
+            let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            for child in children.prefix(300).reversed() { stack.append((child, page)) }
+        }
+        return nil
+    }
+
+    private static func findVideo(window: AXUIElement, pid: pid_t, query: String) async -> URL? {
         let document = address(window, "AXDocument")
         let deadline = Date().addingTimeInterval(0.55)
         var stack: [(AXUIElement, Bool)] = [(window, false)]

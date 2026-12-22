@@ -29,7 +29,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 
 ## Voice, routing and workspace actions
 
-- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without manual review. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination. Ask “Order me something to eat” and verify no browser, YouTube or unrelated action runs.
+- Say “Hey Slippy, open Rider” with Rider installed. Check it launches without manual review. Ask “Play me a YouTube video” with and without browser control and verify the actual browser destination. Check playback with autoplay off and on. Switch tabs mid-request and verify the assistant never presses Play in an unrelated tab. Try “Next tab” in a browser, then try “Reload” in a code editor and verify no browser shortcut is sent. Ask “Order me something to eat” and verify no browser, YouTube or unrelated action runs.
 
 - Run the same requests using Essential, Everyday and Advanced, where supported. Confirm that removing a legacy 0.5B model has no effect and inference stays on loopback.
 - Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. With the wake phrase required, collapse the panel and check that conversation is ignored.
