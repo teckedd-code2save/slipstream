@@ -1,6 +1,17 @@
 # Sign and notarize Slipstream on your Mac
 
-GitHub preview builds use ad-hoc signing. For distribution outside the Mac App Store, use your own Developer ID Application certificate and let Apple notarize the disk image. This requires Apple Developer Program access. A local self-signed certificate won't give Gatekeeper a trusted developer identity.
+GitHub preview builds use ad-hoc signing. For distribution outside the Mac App Store, use your own Developer ID Application certificate and let Apple notarize the disk image. This requires Apple Developer Program access. A self-signed certificate is for development on your Mac.
+
+## Local development builds
+
+Reusing a local identity can help macOS recognize updates. It cannot guarantee that grants survive every rebuild.
+
+```sh
+bash scripts/local-signing.sh
+SLIPSTREAM_SIGN_IDENTITY='Slipstream Local Signing' bash scripts/package.sh
+```
+
+The first command creates or reuses an identity in your login keychain. The second signs the app, runtimes and DMG with it. Keep the private key on your Mac. This does not sign GitHub downloads or provide Apple verification.
 
 ## One-time setup
 
@@ -26,7 +37,7 @@ bash scripts/package.sh
 
 The script signs the bundled runtimes and app with hardened runtime and secure timestamps. It signs the DMG, submits it to Apple, attaches the ticket, checks Gatekeeper and generates the checksum in `dist/`. Only distribute the final DMG after the command succeeds. If Apple rejects the upload, inspect the report with `xcrun notarytool log SUBMISSION_ID --keychain-profile slipstream-notary`.
 
-Running the script with only the identity signs locally. Without either variable it builds an ad-hoc preview. Neither mode submits anything to Apple.
+Running the script with only the identity signs locally. Use `Developer ID Application: …` for release signing; a local self-signed identity skips secure timestamps and is only for this Mac. Without either variable it builds an ad-hoc preview. Neither mode submits anything to Apple.
 
 ## Permissions after upgrading
 

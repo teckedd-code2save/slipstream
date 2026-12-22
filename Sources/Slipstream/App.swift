@@ -58,7 +58,7 @@ final class BubblePanel: NSPanel {
         }
         state.canHearDock = { [weak self] in
             guard let self else { return false }
-            return self.dock?.isVisible == true && self.settings?.isVisible != true &&
+            return self.state.activeListening && self.settings?.isVisible != true &&
                 self.setup?.isVisible != true && self.suspended.isEmpty
         }
         state.onShowBubble = { [weak self] in self?.showBubble() }
@@ -80,7 +80,7 @@ final class BubblePanel: NSPanel {
         menu.addItem(.separator())
         for (title,action,key) in [("Open Slipstream",#selector(toggleBubble),""),
             ("Settings…",#selector(showSettings),","),("Set up local models…",#selector(showSetup),""),
-            ("Start active listening",#selector(toggleListening),""),
+            ("Start listening",#selector(toggleListening),""),
             ("Clear conversation",#selector(clearConversation),""),
             ("Stop current task",#selector(stopTask),""),
             ("Quit Slipstream",#selector(quit),"q")] {
@@ -88,11 +88,11 @@ final class BubblePanel: NSPanel {
             if action == #selector(toggleListening) { listeningItem = item }
         }
         statusItem?.menu = menu
-        state.$activeListening.combineLatest(state.$streamingWindow).sink { [weak self] enabled, streaming in
+        state.$activeListening.combineLatest(state.$streamingWindow, state.$showListeningDock).sink { [weak self] enabled, streaming, _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.updateDock()
-                self.listeningItem?.title = enabled ? "Stop active listening" : "Start active listening"
+                self.listeningItem?.title = enabled ? "Stop listening" : "Start listening"
                 self.statusItem?.button?.toolTip = streaming ? "Slipstream — microphone and window stream active" : enabled ? "Slipstream — microphone session active" : "Slipstream"
             }
         }.store(in:&cancellables)
@@ -195,7 +195,7 @@ final class BubblePanel: NSPanel {
         updateDock()
     }
     private func updateDock() {
-        guard state.activeListening, !state.bubbleVisible, suspended.isEmpty else {
+        guard state.activeListening, state.showListeningDock, !state.bubbleVisible, suspended.isEmpty else {
             dock?.orderOut(nil)
             return
         }

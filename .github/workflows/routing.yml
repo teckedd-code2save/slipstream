@@ -1,14 +1,17 @@
 name: Local model routing examples
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
+  pull_request:
+    paths: &routing_paths
       - 'Sources/SlipstreamCore/RequestPlan.swift'
+      - 'Sources/SlipstreamCore/InstantCommand.swift'
       - 'Sources/SlipstreamCore/ToolIntent.swift'
       - 'Sources/SlipstreamCore/WorkspacePlan.swift'
       - 'scripts/evaluate-routing.swift'
       - '.github/workflows/routing.yml'
+  push:
+    branches: [main]
+    paths: *routing_paths
 permissions:
   contents: read
 jobs:
@@ -22,7 +25,7 @@ jobs:
     env:
       PROFILE: ${{ matrix.model }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build decision evaluation
         run: swiftc Sources/SlipstreamCore/*.swift scripts/evaluate-routing.swift -o /tmp/evaluate-routing
       - name: Start local inference

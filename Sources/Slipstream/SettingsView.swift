@@ -104,10 +104,14 @@ struct SettingsView: View {
             GlassGroup {
                 LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
                 Divider()
-                LineRow(title:"Require wake phrase when docked") {
-                    Toggle("Require wake phrase when docked", isOn:$state.requireWakePhrase).labelsHidden().toggleStyle(.switch)
+                LineRow(title:"Show listening waveform") {
+                    Toggle("Show listening waveform", isOn:$state.showListeningDock).labelsHidden().toggleStyle(.switch)
                 }
-                Text(state.requireWakePhrase ? "Say “Hey Slippy” when docked. Speak directly while the bubble is open." : "Speak directly while the waveform is visible. Nearby voices can trigger requests.").font(.caption).foregroundStyle(.secondary)
+                Divider()
+                LineRow(title:"Require wake phrase in background") {
+                    Toggle("Require wake phrase in background", isOn:$state.requireWakePhrase).labelsHidden().toggleStyle(.switch)
+                }
+                Text(state.requireWakePhrase ? "Say “Hey Slippy” in the background. Speak directly while the bubble is open." : "Speak directly while listening, even with the waveform hidden. Nearby voices can trigger requests.").font(.caption).foregroundStyle(.secondary)
                 Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
                     Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)

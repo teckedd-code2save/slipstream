@@ -4,6 +4,13 @@ public struct PlannedStep: Decodable, Sendable {
     public let kind: WorkspaceStep.Kind
     public let toolID: String
     public let query: String
+    public let destination: String?
+    public init(kind: WorkspaceStep.Kind, toolID: String, query: String, destination: String? = nil) {
+        self.kind = kind
+        self.toolID = toolID
+        self.query = query
+        self.destination = destination
+    }
 }
 
 public struct WorkspaceStep: Equatable, Sendable {
@@ -11,9 +18,16 @@ public struct WorkspaceStep: Equatable, Sendable {
     public let kind: Kind
     public let tool: InstalledTool
     public let query: String
+    public let destination: String?
+    public init(kind: Kind, tool: InstalledTool, query: String, destination: String? = nil) {
+        self.kind = kind
+        self.tool = tool
+        self.query = query
+        self.destination = destination
+    }
     public var app: String { tool.name }
     public var summary: String {
-        if kind == .visit { return "Open YouTube in " + app }
+        if kind == .visit { return "Open " + (destination ?? "") + " in " + app }
         if kind == .play { return "Find a video in " + app + (query.isEmpty ? "" : " · " + query) }
         if kind == .compose { return "Open a blank draft in \(app)" }
         if kind == .interact { return "Open \(app) and inspect its controls" }
@@ -21,8 +35,8 @@ public struct WorkspaceStep: Equatable, Sendable {
         return "\(kind.rawValue.capitalized) \(app)"
     }
     public var searchURL: URL? {
-        if kind == .visit { return VideoDestination.home }
-        if kind == .play { return VideoDestination.results(query) }
+        if kind == .visit { return destination.flatMap(WebOrigin.url) }
+        if kind == .play { return destination == VideoDestination.host ? VideoDestination.results(query) : nil }
         guard kind == .search, !query.isEmpty else { return nil }
         var url = URLComponents(string: "https://www.google.com/search")
         url?.queryItems = [URLQueryItem(name: "q", value: query)]
@@ -32,10 +46,29 @@ public struct WorkspaceStep: Equatable, Sendable {
     }
 }
 
+/// A directly requested site. Only HTTPS origins, no model-generated host,
+/// credentials, paths, query parameters, IP literals or alternate schemes.
+enum WebOrigin {
+    static func url(_ host: String) -> URL? {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard host.utf8.count <= 253, labels.count > 1, let suffix = labels.last,
+              suffix.count >= 2, suffix.allSatisfy({ $0.isASCII && $0.isLetter }),
+              !["local", "localhost", "internal"].contains(suffix.lowercased()),
+              labels.allSatisfy({ label in
+                  (1...63).contains(label.count) && label.first != "-" && label.last != "-" &&
+                  label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+              }) else { return nil }
+        return URL(string: "https://" + host + "/")
+    }
+}
+
 /// Web playback adapter. The browser is discovered from Launch Services.
 /// Only accept a video from the exact results document we opened.
 public enum VideoDestination {
-    public static let home = URL(string: "https://www.youtube.com/")!
+    public static let host = "www.youtube.com"
+    public static func matchesName(_ name: String) -> Bool {
+        ["youtube", "you tube", host, "youtube.com"].contains(name.lowercased())
+    }
     public static func supports(_ request: String) -> Bool {
         Phrases.contains(request, ["youtube", "you tube"])
     }
@@ -58,6 +91,16 @@ public enum VideoDestination {
         url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil &&
             ["www.youtube.com", "youtube.com"].contains(url.host?.lowercased() ?? "")
     }
+    public enum PlayerState: Equatable, Sendable { case playing, paused }
+    public static func playerState(document: URL, expected: URL, button: String) -> PlayerState? {
+        guard let video = watch(document), video == expected else { return nil }
+        switch button.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "play (k)", "play": return .paused
+        case "pause (k)", "pause": return .playing
+        default: return nil
+        }
+    }
+
     public static func watch(_ url: URL) -> URL? {
         guard trusted(url), url.path == "/watch",
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "v" })?.value,
@@ -96,12 +139,16 @@ public enum ActionGate {
             guard step.tool.actions.contains(step.kind), !step.app.isEmpty else {
                 return .block("Unavailable app action.")
             }
-            if step.kind == .play && step.query.isEmpty { continue }
+            if step.kind == .visit || step.kind == .play {
+                guard step.destination != nil, step.searchURL != nil,
+                      step.kind == .play || step.query.isEmpty else { return .block("Invalid website address.") }
+                if step.kind == .visit || step.query.isEmpty { continue }
+            } else if step.destination != nil { return .block("Unexpected website destination.") }
             if step.kind == .search || step.kind == .play {
                 guard !step.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       step.query.utf8.count <= 1500, step.query.rangeOfCharacter(from: .controlCharacters) == nil,
                       step.searchURL != nil else { return .block("Provide a short, single-line web search.") }
-                if Phrases.contains(step.query, ["password","passcode","secret","private key","api key","apikey","token","bearer"]) || ["sk-","ghp_"].contains(where: { step.query.lowercased().contains($0) }) {
+                if SecretFilter.blocks(step.query) {
                     return .block("Remove sensitive information before searching the web.")
                 }
             } else if !step.query.isEmpty { return .block("Unexpected arguments for an application action.") }
@@ -118,6 +165,32 @@ public enum ActionGate {
         if proposal.action == .press, ["back","forward","next tab","previous tab","zoom in","zoom out"].contains(name),
            ["click " + name,"press " + name,"go " + name].contains(direct) { return .allow }
         return .confirm
+    }
+}
+
+private enum SecretFilter {
+    // Multi-word indicators are matched on word boundaries; opaque credentials
+    // use shapes so ordinary words such as "token ring" or "secret garden" pass.
+    private static let phrases = [
+        "password", "passcode", "passphrase", "private key", "api key", "apikey", "api_key",
+        "api token", "access token", "auth token", "bearer token", "refresh token", "session token",
+        "access key", "secret key", "client secret", "secret_access_key", "aws_secret",
+        "seed phrase", "recovery phrase", "mnemonic", "credit card", "card number", "cvv", "cvc",
+        "ssn", "social security", "one time code", "authorization:", "bearer ", "session cookie"
+    ]
+    static func blocks(_ query: String) -> Bool {
+        if Phrases.contains(query, phrases) { return true }
+        let lower = query.lowercased()
+        let prefixes = ["sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxb-",
+                        "xoxa-", "xoxp-", "xoxr-", "xoxs-", "sk_live_", "rk_live_"]
+        if lower.contains("-----begin") || prefixes.contains(where: { lower.contains($0) }) { return true }
+        let parts = lower.split { !$0.isLetter && !$0.isNumber && !"-_.".contains($0) }
+        for part in parts {
+            if part.count >= 20 && (part.hasPrefix("akia") || part.hasPrefix("asia")) { return true }
+            if part.count >= 24 && part.hasPrefix("aiza") { return true }
+            if part.hasPrefix("eyj"), part.count > 18, part.contains(".") { return true }
+        }
+        return false
     }
 }
 

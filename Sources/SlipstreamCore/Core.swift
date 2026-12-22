@@ -100,7 +100,13 @@ public struct ExecutionSession: Sendable {
     public let objective: String
     public let maximumSteps: Int
     public private(set) var history: [String] = []
-    private var used: [String] = []
+    private struct Attempt: Equatable, Sendable {
+        let action: ActionKind
+        let label: String
+        let text: String
+        let scene: String
+    }
+    private var used: [Attempt] = []
     private var completed = 0
     private var verified = true
     public init(objective: String, maximumSteps: Int = .max) {
@@ -108,23 +114,23 @@ public struct ExecutionSession: Sendable {
     }
     public var canContinue: Bool { verified && completed < maximumSteps }
     public func canPropose(_ proposal: Proposal, label: String, scene: String = "") -> Bool {
-        canContinue && !used.contains(signature(proposal, label) + "|" + String(scene.hashValue))
+        canContinue && !used.contains(key(proposal, label, scene))
     }
     public mutating func record(_ proposal: Proposal, label: String, evidence: ActionEvidence, scene: String = "") {
         completed += 1; verified = evidence.permitsContinuation
-        used.append(signature(proposal, label) + "|" + String(scene.hashValue))
+        used.append(key(proposal, label, scene))
         if used.count > 32 { used.removeFirst() }
         if history.count >= 12 { history.removeFirst() }
         let outcome = evidence == .verifiedText ? "text readback verified" : evidence == .observedChange ? "window changed; effect not independently verified" : "effect unverified"
         history.append("\(proposal.action.rawValue) on \(label): \(outcome)")
     }
-    private func signature(_ p: Proposal, _ label: String) -> String {
-        "\(p.action.rawValue)|\(label.lowercased())|\(p.action == .setText ? p.text : "")"
+    private func key(_ p: Proposal, _ label: String, _ scene: String) -> Attempt {
+        Attempt(action: p.action, label: label.lowercased(), text: p.action == .setText ? p.text : "", scene: scene)
     }
 }
 
 
-/// Direct speech needs a visible voice surface.
+/// A background session can require a wake phrase regardless of waveform visibility.
 public enum VoiceActivation {
     public static func acceptsDirectSpeech(expanded: Bool, docked: Bool, requireWakePhrase: Bool) -> Bool {
         expanded || (docked && !requireWakePhrase)

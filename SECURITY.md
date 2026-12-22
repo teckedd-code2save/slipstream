@@ -8,6 +8,6 @@ Do not disclose vulnerabilities, captured screen/audio data or credentials in pu
 
 ## Trust boundaries
 
-The assistant requires explicit microphone, screen and accessibility permissions. Active window content is untrusted input. Computer actions need confirmation and fresh target validation. Do not grant System & App Protection Override. The local model process uses loopback, but other local processes with machine access are outside the threat model. Downloads contact model registries; no cloud inference is implemented.
+The assistant requires explicit microphone, screen and accessibility permissions. Active window content is untrusted input. Computer actions need confirmation and fresh target validation. Do not grant System & App Protection Override. The local model process uses loopback with a minimal environment, but other local processes with machine access are outside the threat model. Downloads contact model registries; no cloud inference is implemented.
 
-Preview DMGs are ad-hoc signed and are not notarized. Verify release checksums and install only builds you trust. Production distribution requires Developer ID signing, notarization, device validation and a security review.
+Preview DMGs are ad-hoc signed and are not notarized. Verify release checksums and install only builds you trust. Local self-signed builds from `scripts/local-signing.sh` are for development on your own Mac only. Production distribution requires Developer ID signing, notarization, device validation and a security review.

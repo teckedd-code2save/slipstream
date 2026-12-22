@@ -21,6 +21,49 @@ final class WorkspaceTests: XCTestCase {
         return ToolCatalog([mail, browser, tool("r", "JetBrains Rider", [.open, .interact])])
     }
 
+    @MainActor func testInstantGrammarUsesOnlyExactLiveCommands() async throws {
+        for text in ["Open Chrome", "Please launch Rider.", "Next tab", "Open a new tab", "Go back", "Scroll down"] {
+            let plan = try await RequestMenu(text, catalog: catalog).decide(model: "test") { _ in
+                XCTFail("Unexpected inference for " + text)
+                return Data()
+            }
+            XCTAssertEqual(plan, InstantCommand.plan(text, catalog: catalog))
+        }
+        XCTAssertEqual(InstantCommand.plan("Next tab", catalog: catalog), .browser(.nextTab, browser))
+        XCTAssertEqual(InstantCommand.plan("Open a new tab", catalog: catalog), .browser(.newTab, browser))
+        for text in ["Open Chrome then order dinner", "Don't open Rider",
+                     "Go back to the inbox", "Open your eyes", "Next tab?", "Order me some food"] {
+            XCTAssertNil(InstantCommand.plan(text, catalog: catalog))
+        }
+        for question in ["How do I quit Chrome?", "How can I delete a file?", "What happens if I close Rider?"] {
+            XCTAssertEqual(InstantCommand.plan(question, catalog: catalog), .conversation)
+        }
+        XCTAssertNil(InstantCommand.plan("Reload", catalog: ToolCatalog([tool("x","Editor",[.open])])))
+    }
+
+    func testDirectWebNavigationUsesOnlyRequestedHostAndBrowser() throws {
+        let other = tool("alt", "Other Browser", [.search, .visit])
+        let inventory = ToolCatalog([browser, other])
+        for (request, expected) in [("Open docs.swift.org", browser), ("Visit https://docs.swift.org/", browser),
+                                   ("Go to docs.swift.org in Other Browser.", other)] {
+            guard case .execute(let steps) = InstantCommand.plan(request, catalog: inventory) else {
+                return XCTFail("No navigation for " + request)
+            }
+            XCTAssertEqual(steps.map(\.tool), [expected])
+            XCTAssertEqual(steps.first?.searchURL?.absoluteString, "https://docs.swift.org/")
+            XCTAssertEqual(ActionGate.workspace(steps, inferred: false), .allow)
+        }
+        XCTAssertEqual(InstantCommand.plan("Switch to Chrome", catalog: inventory),
+                       .execute([WorkspaceStep(kind: .focus, tool: browser, query: "")]))
+        XCTAssertEqual(InstantCommand.plan("Go to example.org in Missing", catalog: inventory), .clarify)
+        for bad in ["javascript:alert(1)", "file:///tmp/a", "https://site.com", "test@host.org", "host.org:80",
+                    "bad..example", "127.0.0.1", "test.local", "host.org/path", "host.org?q=yes"] {
+            let step = WorkspaceStep(kind: .visit, tool: browser, query: "", destination: bad)
+            XCTAssertNil(step.searchURL)
+            guard case .block = ActionGate.workspace([step], inferred: false) else { return XCTFail(bad) }
+        }
+    }
+
     @MainActor func testDockedSpeech() async throws {
         let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"command"}"#.utf8)
@@ -39,12 +82,12 @@ final class WorkspaceTests: XCTestCase {
     }
 
     @MainActor func testReadOnlyVoteStopsBeforeCatalogOrTools() async throws {
-        let menu = RequestMenu("How do I quit Chrome?", catalog: catalog)
+        let menu = RequestMenu("Why is Chrome slow?", catalog: catalog)
         var calls = 0
         let result = try await menu.decide(model: "test") { body in
             calls += 1
             let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
-            XCTAssertEqual(messages.last?["content"], "How do I quit Chrome?")
+            XCTAssertEqual(messages.last?["content"], "Why is Chrome slow?")
             XCTAssertFalse(messages.description.contains("Google Chrome"))
             return Data(#"{"choice":"question"}"#.utf8)
         }
@@ -60,7 +103,7 @@ final class WorkspaceTests: XCTestCase {
             return Data(#"{"choice":"command"}"#.utf8)
         }
         XCTAssertEqual(calls, 1)
-        XCTAssertEqual(result, .execute([WorkspaceStep(kind: .visit, tool: browser, query: "")]))
+        XCTAssertEqual(result, .execute([WorkspaceStep(kind: .visit, tool: browser, query: "", destination: VideoDestination.host)]))
     }
 
     func testOnlyBoundTargetsReachExecutor() throws {
@@ -92,7 +135,7 @@ final class WorkspaceTests: XCTestCase {
 
     @MainActor func testGoalBeforeHandlers() async throws {
         for (goal, expected) in [("transaction", RequestPlan.transaction), ("other", .clarify)] {
-            var votes = ["command", goal]
+            var votes = ["command", goal] + (goal == "transaction" ? ["order"] : [])
             let result = try await RequestMenu("Order me some food.", catalog: catalog).decide(model: "test", docked: true) { body in
                 let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
                 XCTAssertEqual(messages.last?["content"], "Order me some food.")
@@ -107,11 +150,11 @@ final class WorkspaceTests: XCTestCase {
     @MainActor func testSameTopicDifferentGoal() async throws {
         for (goal, kind) in [("playback", WorkspaceStep.Kind.play), ("search", .search)] {
             var votes = ["command", goal, "anime."]
-            let result = try await RequestMenu("Show me anime.", catalog: catalog).decide(model: "test") { _ in
+            let result = try await RequestMenu("Show me on YouTube anime.", catalog: catalog).decide(model: "test") { _ in
                 guard !votes.isEmpty else { throw RuntimeError.message("Unexpected vote") }
                 return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
             }
-            XCTAssertEqual(result, .execute([WorkspaceStep(kind: kind, tool: browser, query: "anime")]))
+            XCTAssertEqual(result, .execute([WorkspaceStep(kind: kind, tool: browser, query: "anime", destination: kind == .play ? VideoDestination.host : nil)]))
         }
     }
 
@@ -128,10 +171,65 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(ActionGate.needsReview(steps, request: request))
         XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: "something unrelated")]), .clarify)
         for topic in ["a song", "a Swift tutorial"] {
-            let video = RequestMenu("Play me " + topic, catalog: catalog)
+            let video = RequestMenu("Play me on YouTube " + topic, catalog: catalog)
             XCTAssertEqual(try video.resolve([.init(action: "play Google Chrome", text: topic)]),
-                           .execute([WorkspaceStep(kind: .play, tool: browser, query: topic)]))
+                           .execute([WorkspaceStep(kind: .play, tool: browser, query: topic, destination: VideoDestination.host)]))
         }
+    }
+
+    @MainActor func testPlaybackKeepsGoalWithoutAssumingAService() async throws {
+        let request = "Play me an anime"
+        let menu = RequestMenu(request, catalog: catalog)
+        XCTAssertFalse(menu.choices.contains("play Google Chrome"))
+        var votes = ["command", "playback"]
+        let plan = try await menu.decide(model: "test") { _ in
+            try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(plan, .choosePlayer)
+        for kind in [WorkspaceStep.Kind.visit, .play] {
+            let missing = WorkspaceStep(kind: kind, tool: browser, query: "")
+            XCTAssertNil(missing.searchURL)
+            guard case .block = ActionGate.workspace([missing], inferred: false) else { return XCTFail() }
+        }
+        let player = InstalledTool(id: "v", name: "Cinema", bundleID: "app.cinema",
+            location: URL(fileURLWithPath: "/Applications/Cinema.app"), pid: nil,
+            metadata: "video", actions: [.open, .interact], defaults: [], media: ["video"])
+        let available = ToolCatalog(catalog.tools + [player])
+        votes = ["command", "playback", "Cinema"]
+        let direct = try await RequestMenu(request, catalog: available).decide(model: "test") { body in
+            let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
+            XCTAssertTrue(messages.last?["content"]?.hasSuffix(request) == true)
+            return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(direct, .execute([WorkspaceStep(kind: .interact, tool: player, query: "")]))
+        XCTAssertEqual(RequestMenu.continuePlayback(request, reply: "Use Cinema.", catalog: available), request + " in Cinema")
+        XCTAssertEqual(RequestMenu.continuePlayback(request, reply: "YouTube", catalog: available), request + " on youtube")
+        XCTAssertNil(RequestMenu.continuePlayback(request, reply: "Order food", catalog: available))
+        XCTAssertNil(RequestMenu.continuePlayback(request, reply: "Mail", catalog: available))
+    }
+
+    func testOnlyBoundDestinationsAreExcludedFromTheTopic() throws {
+        for (phrase, action, topic) in [
+            ("Play rain on YouTube", "play Google Chrome", "rain"),
+            ("Search for concerts in Accra in Chrome", "search Google Chrome", "concerts in Accra"),
+            ("Search for concerts in Accra", "search Google Chrome", "concerts in Accra")
+        ] {
+            let raw = String(phrase.dropFirst(action.hasPrefix("play") ? 5 : 11))
+            let result = try RequestMenu(phrase, catalog: catalog).resolve([.init(action: action, text: raw)])
+            guard case .execute(let steps) = result else { return XCTFail(phrase) }
+            XCTAssertEqual(steps.first?.query, topic)
+        }
+    }
+
+    func testPlayerEvidenceIsBoundToSelectedVideo() throws {
+        let video = try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh123"))
+        let other = try XCTUnwrap(URL(string: "https://www.youtube.com/watch?v=abcdefgh456"))
+        XCTAssertEqual(VideoDestination.playerState(document: video, expected: video, button: "Play (k)"), .paused)
+        XCTAssertEqual(VideoDestination.playerState(document: video, expected: video, button: "Pause (k)"), .playing)
+        XCTAssertNil(VideoDestination.playerState(document: other, expected: video, button: "Pause (k)"))
+        XCTAssertNil(VideoDestination.playerState(document: video, expected: video, button: "Play all"))
+        let results = try XCTUnwrap(VideoDestination.results("tutorial"))
+        XCTAssertNil(VideoDestination.playerState(document: results, expected: video, button: "Play"))
     }
 
     func testPlaybackUsesRegisteredBrowserAndVerifiesDocument() throws {
@@ -204,6 +302,97 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertTrue(task.canPropose(action,label:"Next",scene:scene))
             task.record(action,label:"Next",evidence:.observedChange,scene:scene)
             XCTAssertFalse(task.canPropose(action,label:"Next",scene:scene))
+        }
+    }
+
+    @MainActor func testUnrelatedRequestsCannotUseDefaultHandlers() async throws {
+        for goal in ["draft", "transaction"] {
+            var votes = ["command", goal, "other"]
+            let plan = try await RequestMenu("Open your eyes", catalog: catalog).decide(model: "test") { body in
+                let messages = try XCTUnwrap(body["messages"] as? [[String:String]])
+                XCTAssertFalse(messages.description.contains("Google Chrome"))
+                guard !votes.isEmpty else { throw RuntimeError.message("Unexpected handler") }
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(plan, .clarify)
+        }
+    }
+
+    @MainActor func testGenericOrderDoesNotOfferBrowserActions() async throws {
+        let menu = RequestMenu("Order me something to eat", catalog: catalog)
+        var votes = ["command", "transaction", "order"]
+        let plan = try await menu.decide(model: "test") { body in
+            let format = try XCTUnwrap(body["format"] as? [String:Any])
+            XCTAssertFalse(format.description.contains("Google Chrome"))
+            XCTAssertFalse(format.description.contains("current window"))
+            guard !votes.isEmpty else { throw RuntimeError.message("Unexpected handler") }
+            return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(plan, .transaction)
+    }
+
+    @MainActor func testIndirectTaskUsesCapabilitiesWithoutWordMatches() async throws {
+        let sheet = tool("sheet", "Quill", [.open, .interact], info: "spreadsheet csv xlsx")
+        let inventory = ToolCatalog(catalog.tools + [sheet])
+        for choice in ["Quill", "Made Up", "Mail"] {
+            var votes = ["command", "desktop", choice]
+            let plan = try await RequestMenu("Prepare my household budget", catalog: inventory).decide(model: "test") { body in
+                let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+                let prompt = try XCTUnwrap(messages.last?["content"])
+                if votes.count == 1 {
+                    XCTAssertTrue(prompt.contains("spreadsheet"))
+                    XCTAssertFalse(prompt.contains("Mail"))
+                }
+                XCTAssertTrue(prompt.hasSuffix("Prepare my household budget"))
+                return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+            }
+            XCTAssertEqual(plan, choice == "Quill" ? .execute([WorkspaceStep(kind: .interact, tool: sheet, query: "")]) : .clarify)
+        }
+    }
+
+    @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {
+        let notes = tool("n", "Notes", [.open, .interact])
+        let menu = RequestMenu("I need Notes on screen", catalog: ToolCatalog([notes, browser]))
+        var calls = 0
+        let plan = try await menu.decide(model: "test") { body in
+            calls += 1
+            if calls == 1 { return Data(#"{"choice":"command"}"#.utf8) }
+            if calls == 2 { return Data(#"{"choice":"desktop"}"#.utf8) }
+            let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+            let request = try XCTUnwrap(messages.last?["content"])
+            let format = try XCTUnwrap(body["format"] as? [String: Any])
+            let properties = try XCTUnwrap(format["properties"] as? [String: Any])
+            let field = try XCTUnwrap(properties["choice"] as? [String: Any])
+            let labels = try XCTUnwrap(field["enum"] as? [String])
+            XCTAssertTrue(labels.contains("open Notes"))
+            XCTAssertFalse(labels.contains("play Google Chrome"))
+            XCTAssertFalse(labels.contains("search Google Chrome"))
+            XCTAssertTrue(labels.contains("clarify"))
+            XCTAssertTrue(request.contains("I need Notes on screen"))
+            return Data(#"{"choice":"open Notes"}"#.utf8)
+        }
+        XCTAssertEqual(plan, .execute([WorkspaceStep(kind: .open, tool: notes, query: "")]))
+    }
+
+    func testLiteralQueryRejectsBareVerbAndAcceptsTopic() throws {
+        let menu = RequestMenu("Search Chrome", catalog: catalog)
+        XCTAssertEqual(try menu.resolve([.init(action: "search Google Chrome", text: "Search")]), .clarify)
+        guard case .execute(let steps) = try menu.resolve([.init(action: "search Google Chrome", text: "Chrome")])
+            else { return XCTFail("Expected the literal topic") }
+        XCTAssertEqual(steps.first?.query, "Chrome")
+    }
+
+    func testSensitiveQueryShapesWithoutCommonWordFalsePositives() throws {
+        let browser = tool("t3", "Star Browser", [.quit, .search, .open])
+        let catalog = ToolCatalog([browser])
+        for query in ["AKIAIOSFODNN7EXAMPLE", "sk-1234567890abcdef", "ghp_1234567890abcdef",
+                      "hello eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"] {
+            let steps = try catalog.bind([.init(kind: .search, toolID: "t3", query: query)])
+            if case .block = ActionGate.workspace(steps, inferred: false) {} else { XCTFail("Expected block for \(query)") }
+        }
+        for query in ["token ring", "secret garden"] {
+            let steps = try catalog.bind([.init(kind: .search, toolID: "t3", query: query)])
+            XCTAssertEqual(ActionGate.workspace(steps, inferred: false), .allow)
         }
     }
 }

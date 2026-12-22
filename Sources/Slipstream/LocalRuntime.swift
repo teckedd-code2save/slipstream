@@ -63,10 +63,17 @@ struct MacHardware {
         try FileManager.default.createDirectory(at: Self.base, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = try executable("ollama"); p.arguments = ["serve"]
-        var env = ProcessInfo.processInfo.environment
-        env["OLLAMA_HOST"] = "127.0.0.1:\(port)"
-        env["OLLAMA_MODELS"] = Self.base.appendingPathComponent("models").path
-        env["OLLAMA_NO_CLOUD"] = "1"; env["OLLAMA_MAX_LOADED_MODELS"] = MacHardware().ram >= 16 ? "2" : "1"; env["OLLAMA_NUM_PARALLEL"] = "1"
+        // Do not hand the service shell/API credentials or unrelated host state.
+        let env: [String: String] = [
+            "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": NSTemporaryDirectory(),
+            "OLLAMA_HOST": "127.0.0.1:\(port)",
+            "OLLAMA_MODELS": Self.base.appendingPathComponent("models").path,
+            "OLLAMA_NO_CLOUD": "1",
+            "OLLAMA_MAX_LOADED_MODELS": MacHardware().ram >= 16 ? "2" : "1",
+            "OLLAMA_NUM_PARALLEL": "1"
+        ]
         p.environment = env
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); server = p
@@ -145,8 +152,8 @@ struct MacHardware {
     }
 
     func understand(_ menu: RequestMenu, model: String, docked: Bool) async throws -> RequestPlan {
-        if server?.isRunning != true { try await start() }
         return try await menu.decide(model: model, docked: docked) { body in
+            if self.server?.isRunning != true { try await self.start() }
             let bytes = try await self.data("api/chat", body)
             let reply = try JSONDecoder().decode(Reply.self, from: bytes)
             return Data(reply.message.content.utf8)

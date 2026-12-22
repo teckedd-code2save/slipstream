@@ -100,7 +100,11 @@ final class InputMeter: @unchecked Sendable {
         let worker = Process(), input = Pipe(), output = Pipe()
         worker.executableURL = try runtime.executable("slipstream-whisper")
         worker.currentDirectoryURL = worker.executableURL?.deletingLastPathComponent()
-        worker.environment = ProcessInfo.processInfo.environment.filter { $0.key != "GGML_BACKEND_PATH" }
+        worker.environment = [
+            "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": NSTemporaryDirectory()
+        ]
         worker.arguments = [runtime.whisper.path, Locale.current.language.languageCode?.identifier == "en" ? "en" : "auto"]
         worker.standardInput = input; worker.standardOutput = output; worker.standardError = FileHandle.nullDevice
         let node = engine.inputNode

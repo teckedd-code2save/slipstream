@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SlipstreamCore
 
 @MainActor enum WorkspaceExecutor {
@@ -84,6 +85,13 @@ import SlipstreamCore
                 let types = docs.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
                 let formats = docs.flatMap { $0["CFBundleTypeExtensions"] as? [String] ?? [] }
                 let links = schemes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+                // Use registered document types and App Store categories, never a list of app names.
+                var media: [String] = []
+                if actions.contains(.interact) && !actions.contains(.visit) {
+                    let declared = types.compactMap { UTType($0) } + formats.prefix(40).compactMap { UTType(filenameExtension: $0) }
+                    if category == "music" || declared.contains(where: { $0.conforms(to: .audio) }) { media.append("audio") }
+                    if category == "video" || declared.contains(where: { $0.conforms(to: .movie) }) { media.append("video") }
+                }
                 let state = pid != nil && pid == front ? "front" : pid == nil ? "" : "running"
                 var hints = [state, category]
                 hints.append(contentsOf: links.prefix(5))
@@ -91,7 +99,7 @@ import SlipstreamCore
                 hints.append(contentsOf: types.prefix(10))
                 let metadata = hints.joined(separator: " ")
                 tools.append(InstalledTool(id: "t\(tools.count)", name: name, bundleID: identifier,
-                    location: url, pid: pid, metadata: metadata, actions: actions, defaults: defaults))
+                    location: url, pid: pid, metadata: metadata, actions: actions, defaults: defaults, media: media, category: category))
             }
             return ToolCatalog(tools)
         }.value
@@ -142,7 +150,7 @@ import SlipstreamCore
                         let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("The selected app exited.") }
                         if step.kind == .visit {
-                            results.append("Opened YouTube in " + name + ".")
+                            results.append("Opened " + (link.host ?? link.absoluteString) + " in " + name + ".")
                             continue
                         }
                         if step.kind == .play {
