@@ -139,13 +139,14 @@ struct MacHardware {
         return sha.finalize().map { String(format: "%02x", $0) }.joined()
     }
     // The small model sees only the current request. Its output cannot authorize execution.
-    func route(_ input: String) async throws -> IntentRoute {
-        struct Output: Decodable { let route: IntentRoute }
-        let schema: [String: Any] = ["type":"object", "properties":["route":["type":"string","enum":["workspace","controls","conversation"]] as [String:Any]], "required":["route"], "additionalProperties":false]
+    func route(_ input: String) async throws -> String {
+        struct Output: Decodable { let route: String }
+        let choices = ["workspace","controls","conversation"] + (ToolIntent.isGoal(input) ? ToolIntent.allCases.map { $0.rawValue } : [])
+        let schema: [String: Any] = ["type":"object", "properties":["route":["type":"string","enum":choices] as [String:Any]], "required":["route"], "additionalProperties":false]
         let body: [String: Any] = ["model":ModelProfile.router.model, "stream":false, "format":schema,
             "keep_alive":MacHardware().ram >= 16 ? "5m" : "0s",
             "options":["temperature":0,"num_predict":24,"num_ctx":1024],
-            "messages":[["role":"system","content":"Classify the current request. workspace = open, switch, hide, quit apps or web search. controls = interact with the current user interface. conversation = all other requests including how-to questions. Return route only."],
+            "messages":[["role":"system","content":"Choose the most specific available tool for an immediate task, including indirect requests. composeEmail opens a blank draft. Pick a named mail provider only if specified. For advice, ambiguous needs, negation or questions choose conversation. workspace = open, switch, hide, quit apps or web search. controls = interact with the current user interface. conversation = all other requests including how-to questions. Return route only."],
                         ["role":"user","content":String(input.prefix(800))]]]
         var req = try request("api/chat", body: body)
         req.timeoutInterval = 2

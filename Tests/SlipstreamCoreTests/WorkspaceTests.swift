@@ -107,3 +107,21 @@ extension WorkspaceTests {
         XCTAssertEqual(ActionGate.workspace(steps, inferred:true),.confirm)
     }
 }
+
+extension WorkspaceTests {
+    func testGoalToTool() {
+        XCTAssertEqual(WorkspacePlan.parse("I need to send a mail"), [ToolIntent.composeEmail.step])
+        XCTAssertEqual(ToolIntent.composeEmail.destination?.absoluteString, "mailto:")
+        XCTAssertEqual(ToolIntent.match("I want to draft an email in Outlook"), .outlookDraft)
+        XCTAssertEqual(ToolIntent.match("Schedule a meeting"), .calendar)
+        XCTAssertEqual(ToolIntent.match("I need to pair my headphones"), .bluetooth)
+        XCTAssertEqual(ToolIntent.match("I need to change Wi-Fi settings"), .wifi)
+        XCTAssertEqual(ToolIntent.match("Take a note"), .notes)
+        XCTAssertEqual(WorkspacePlan.parse("I need to open Rider"), [.init(.open, app:"Rider")])
+        XCTAssertNil(WorkspacePlan.parse("How do I send a mail?"))
+        XCTAssertNil(WorkspacePlan.parse("I don't want to send an email"))
+        XCTAssertNil(WorkspacePlan.parse("I need to know how to send an email"))
+        XCTAssertNil(ToolIntent.match("I need to send a mail or create a reminder"))
+        guard case .block = ActionGate.workspace([.init(.prepare, app:"unknown")],inferred:false) else { return XCTFail() }
+    }
+}

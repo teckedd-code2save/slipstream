@@ -12,6 +12,10 @@ import SlipstreamCore
     ]
     private static let workspace = NSWorkspace.shared
     private static func resolve(_ step: WorkspaceStep) throws -> URL {
+        if step.kind == .prepare, let goal = ToolIntent(rawValue:step.app) {
+            if goal == .composeEmail, let url = goal.destination, let handler = workspace.urlForApplication(toOpen:url) { return handler }
+            return try resolve(.init(.open, app:goal == .composeEmail ? "Mail" : goal.application))
+        }
         let name = step.app.lowercased()
         let web = URL(string: "https://www.google.com/")!
         let url: URL?
@@ -70,10 +74,14 @@ import SlipstreamCore
             let name = url.deletingPathExtension().lastPathComponent
             do {
                 switch step.kind {
-                case .search, .open:
+                case .prepare, .search, .open:
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
-                    if let search = step.searchURL {
+                    if step.kind == .prepare, let goal = ToolIntent(rawValue:step.app), let link = goal.destination {
+                        let app = try await workspace.open([link], withApplicationAt: url, configuration: config)
+                        guard !app.isTerminated else { throw RuntimeError.message("The selected tool exited.") }
+                        results.append([ToolIntent.composeEmail, .appleMailDraft, .outlookDraft, .gmailDraft].contains(goal) ? "Requested a new draft in \(name). Nothing sent." : "Opened \(goal.rawValue) settings.")
+                    } else if let search = step.searchURL {
                         let app = try await workspace.open([search], withApplicationAt: url, configuration: config)
                         guard !app.isTerminated else { throw RuntimeError.message("The browser exited.") }
                         results.append("Sent the search to \(name).")

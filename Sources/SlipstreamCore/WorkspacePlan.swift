@@ -5,6 +5,7 @@ public enum IntentRoute: String, Codable, Sendable {
     /// Explicit question and control forms take priority over a classifier guess.
     public static func resolve(_ input: String, prediction: Self?) -> Self {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ToolIntent.isReadOnly(ToolIntent.normalized(input)) { return .conversation }
         if Phrases.starts(text, ["how do","how can","how would","how to","how does","what","why","where","when","who","explain","describe","summarize","tell me about","do not","don't","never"]) {
             return .conversation
         }
@@ -22,7 +23,7 @@ public enum IntentRoute: String, Codable, Sendable {
 }
 
 public struct WorkspaceStep: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search }
+    public enum Kind: String, Codable, Sendable { case open, focus, hide, quit, search, prepare }
     public let kind: Kind
     public let app: String
     public let query: String
@@ -30,6 +31,7 @@ public struct WorkspaceStep: Codable, Equatable, Sendable {
         self.kind = kind; self.app = app; self.query = query
     }
     public var summary: String {
+        if kind == .prepare { return "Open " + (ToolIntent(rawValue: app)?.application ?? app) }
         if kind == .search { return "Search Google in \(app) for “\(query)”" }
         return "\(kind.rawValue.capitalized) \(app)"
     }
@@ -50,6 +52,7 @@ public enum ActionGate {
         guard !steps.isEmpty else { return .block("No desktop steps were supplied.") }
         let review = inferred
         for step in steps {
+            if step.kind == .prepare && ToolIntent(rawValue:step.app) == nil { return .block("Unknown tool.") }
             let name = step.app.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name == step.app, name.count <= 100, name != ".", name != "..",
                   name.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: "/:\\;|$<>"))) == nil,
@@ -85,6 +88,8 @@ public enum WorkspacePlan {
     public static func parse(_ input: String) -> [WorkspaceStep]? {
         let phrase = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty, phrase.count <= 4000, !phrase.contains("\n") else { return nil }
+        if ToolIntent.isReadOnly(ToolIntent.normalized(phrase)) { return nil }
+        if let goal = ToolIntent.match(phrase), !Phrases.starts(phrase, ["search","google","quit","close","hide","switch to"]) { return [goal.step] }
         let split = Phrases.split(phrase).joined(separator: "\n")
         let parts = split.components(separatedBy: "\n")
         guard !parts.isEmpty else { return nil }
@@ -92,7 +97,7 @@ public enum WorkspacePlan {
         var browser = "default browser"
         for part in parts {
             var value = part.trimmingCharacters(in: .whitespacesAndNewlines)
-            for prefix in ["please ", "can you ", "could you ", "please "] where value.lowercased().hasPrefix(prefix) {
+            for prefix in ["please ", "can you ", "could you ", "please ", "i need to ", "i want to ", "i would like to ", "i’d like to ", "i\u{27}d like to "] where value.lowercased().hasPrefix(prefix) {
                 value = String(value.dropFirst(prefix.count))
             }
             let lower = value.lowercased()
@@ -147,7 +152,7 @@ public enum ControlResolver {
     }
 }
 
-private enum Phrases {
+enum Phrases {
     static let controls = ["click","press","replace","select","fill","type","go back","go forward","scroll","drag","right click","double click","move mouse"]
     static func words(_ input: String) -> [Substring] {
         input.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }

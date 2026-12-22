@@ -79,6 +79,9 @@ Quit Slipstream and replace the application in Applications. **Keep `~/Library/A
 
 | Request | Path |
 | --- | --- |
+| `I need to send a mail` | Request a blank draft in the default mail app. Nothing is sent. |
+| `I need to pair my headphones` | Open Bluetooth settings without changing them |
+| `Schedule a meeting` | Open Calendar without creating an event |
 | `open Finder` | Native application launch |
 | `open Chrome, search for Swift concurrency, then open Rider` | Send a Google query to Chrome and launch Rider |
 | `open Notes, then click New Note` | Wait for Notes, check its controls and ask before clicking. Requires window context and Accessibility. |

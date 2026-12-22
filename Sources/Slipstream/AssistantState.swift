@@ -328,7 +328,13 @@ import SlipstreamCore
                 if native == nil {
                     routingStatus = "Choosing action"
                     let prediction = hardware.ram >= 16 && installedModels.contains(ModelProfile.router.model) ? (try? await runtime.route(input)) : nil
-                    let route = IntentRoute.resolve(input, prediction: prediction)
+                    try Task.checkCancellation()
+                    guard generation == token else { return }
+                    if let prediction, ToolIntent.isGoal(input), let tool = ToolIntent(rawValue: prediction) {
+                        try await runWorkspace([tool.step], inferred: false, approved: false, token: token)
+                        return
+                    }
+                    let route = IntentRoute.resolve(input, prediction: prediction.flatMap { IntentRoute(rawValue: $0) })
                     try Task.checkCancellation()
                     guard generation == token else { return }
                     controlAccess = route == .controls
