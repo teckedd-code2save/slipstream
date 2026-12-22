@@ -41,6 +41,21 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(result, .conversation)
     }
 
+    @MainActor func testDestinationIsNotLostToBareHostLaunch() async throws {
+        let menu = RequestMenu("Open YouTube in Chrome", catalog: catalog)
+        var calls = 0
+        let result = try await menu.decide(model: "test") { body in
+            calls += 1
+            if calls == 1 { return Data(#"{"choice":"command"}"#.utf8) }
+            let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+            let prompt = try XCTUnwrap(messages.last?["content"])
+            XCTAssertFalse(prompt.contains("open Google Chrome"))
+            XCTAssertTrue(prompt.contains("Open YouTube in Google Chrome"))
+            return Data(#"{"choice":"Open YouTube in Google Chrome"}"#.utf8)
+        }
+        XCTAssertEqual(result, .execute([WorkspaceStep(kind: .visit, tool: browser, query: "")]))
+    }
+
     func testOnlyBoundTargetsReachExecutor() throws {
         let menu = RequestMenu("Open Chrome.", catalog: catalog)
         XCTAssertTrue(menu.choices.contains("open Google Chrome"))

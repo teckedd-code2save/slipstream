@@ -119,23 +119,25 @@ public struct RequestMenu: Sendable {
             ])
         guard decision == "command" else { return .conversation }
 
-        // Present the complete destination for navigation. A browser launch
-        // by itself cannot satisfy a request for a specific site.
-        var labels: [String: String] = [:]
-        var actions = choices.map { action in
-            if let step = options[action], step.kind == .visit {
-                labels[step.summary] = action
-                return step.summary
-            }
-            return action
-        }
+        // A plan must cover the destination as well as its handler. Present
+        // navigation by its full summary and omit redundant host-only operations.
+        let handlers = Set(options.values.filter { $0.kind == .visit }.map { $0.tool.id })
         let apps = catalog.mentions(in: input).prefix(8)
         let group = apps.map { "open " + $0.name }
         let combined = group.joined(separator: " then ")
-        if apps.count > 1 && group.allSatisfy({ options[$0] != nil }) {
-            actions.removeAll { group.contains($0) }
-            actions.append(combined)
+        let multiple = apps.count > 1 && group.allSatisfy { options[$0] != nil }
+        var labels: [String: String] = [:]
+        var actions = choices.compactMap { action -> String? in
+            guard let step = options[action] else { return action }
+            if step.kind == .visit {
+                labels[step.summary] = action
+                return step.summary
+            }
+            if handlers.contains(step.tool.id) && ![.play, .search].contains(step.kind) { return nil }
+            if multiple && [.open, .interact, .focus].contains(step.kind) { return nil }
+            return action
         }
+        if multiple && handlers.isEmpty { actions.append(combined) }
         let inventory = try JSONSerialization.data(withJSONObject: ["apps": context, "choices": actions], options: [.sortedKeys])
         let details = String(decoding: inventory, as: UTF8.self) + "\nRequest: "
         guard let choice = try await choose("""
@@ -150,7 +152,7 @@ public struct RequestMenu: Sendable {
             // A name inside a question or discussion is never enough to dismiss an app.
             guard !ActionGate.needsReview([step], request: input) else { return .conversation }
         }
-        if apps.count > 1 && selected == combined {
+        if multiple && selected == combined {
             return try resolve(group.map { Selection(action: $0) })
         }
         guard let step = options[selected], step.kind == .play || step.kind == .search else {
