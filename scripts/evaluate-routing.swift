@@ -27,6 +27,8 @@ import FoundationNetworking
             app("Notes", actions: [.open,.interact])
         ])
         let cases: [(String, [String])] = [
+            ("Next tab", ["next tab Google Chrome"]),
+            ("Scroll down", ["page down Google Chrome"]),
             ("Open Chrome", ["open Google Chrome","focus Google Chrome"]),
             ("Open Rider", ["open JetBrains Rider"]),
             ("Open YouTube in Chrome", ["visit Google Chrome"]),
@@ -67,6 +69,7 @@ import FoundationNetworking
             case .execute(let steps):
                 actual = steps.map { $0.kind.rawValue + " " + $0.app }.joined(separator: ",")
             case .transaction: actual = "transaction"
+            case .browser(let command, let tool): actual = command.rawValue + " " + tool.name
             case .ignore: actual = "ignore"
             case .conversation: actual = "answer"
             case .controls: actual = "current window"

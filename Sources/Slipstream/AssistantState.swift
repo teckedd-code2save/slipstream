@@ -438,6 +438,14 @@ import SlipstreamCore
                     onShowBubble?()
                 }
                 switch plan {
+                case .browser(let command, let tool):
+                    guard useAccessibility else { throw RuntimeError.message("Enable app control for browser navigation.") }
+                    let report = try await command.perform(in: tool, expected: taskPID)
+                    try Task.checkCancellation()
+                    guard generation == token else { return }
+                    response = report
+                    execution = nil
+                    return
                 case .ignore: execution = nil; return
                 case .execute(let steps):
                     let review = ActionGate.needsReview(steps, request: input)

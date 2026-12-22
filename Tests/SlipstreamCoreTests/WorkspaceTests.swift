@@ -21,6 +21,23 @@ final class WorkspaceTests: XCTestCase {
         return ToolCatalog([mail, browser, tool("r", "JetBrains Rider", [.open, .interact])])
     }
 
+    @MainActor func testInstantGrammarUsesOnlyExactLiveCommands() async throws {
+        for text in ["Open Chrome", "Please launch Rider.", "Next tab", "Open a new tab", "Go back", "Scroll down"] {
+            let plan = try await RequestMenu(text, catalog: catalog).decide(model: "test") { _ in
+                XCTFail("Unexpected inference for " + text)
+                return Data()
+            }
+            XCTAssertEqual(plan, InstantCommand.plan(text, catalog: catalog))
+        }
+        XCTAssertEqual(InstantCommand.plan("Next tab", catalog: catalog), .browser(.nextTab, browser))
+        XCTAssertEqual(InstantCommand.plan("Open a new tab", catalog: catalog), .browser(.newTab, browser))
+        for text in ["Open Chrome then order dinner", "How do I quit Chrome?", "Don't open Rider",
+                     "Go back to the inbox", "Open your eyes", "Next tab?", "Order me some food"] {
+            XCTAssertNil(InstantCommand.plan(text, catalog: catalog))
+        }
+        XCTAssertNil(InstantCommand.plan("Reload", catalog: ToolCatalog([tool("x","Editor",[.open])])))
+    }
+
     @MainActor func testDockedSpeech() async throws {
         let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"command"}"#.utf8)
@@ -235,7 +252,7 @@ final class WorkspaceTests: XCTestCase {
 
     @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {
         let notes = tool("n", "Notes", [.open, .interact])
-        let menu = RequestMenu("Please open Notes", catalog: ToolCatalog([notes, browser]))
+        let menu = RequestMenu("I need Notes on screen", catalog: ToolCatalog([notes, browser]))
         var calls = 0
         let plan = try await menu.decide(model: "test") { body in
             calls += 1
@@ -251,7 +268,7 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertFalse(labels.contains("play Google Chrome"))
             XCTAssertFalse(labels.contains("search Google Chrome"))
             XCTAssertTrue(labels.contains("clarify"))
-            XCTAssertTrue(request.contains("Please open Notes"))
+            XCTAssertTrue(request.contains("I need Notes on screen"))
             return Data(#"{"choice":"open Notes"}"#.utf8)
         }
         XCTAssertEqual(plan, .execute([WorkspaceStep(kind: .open, tool: notes, query: "")]))

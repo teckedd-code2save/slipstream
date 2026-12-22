@@ -92,7 +92,7 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `replace text in "Search" with "hello"` | Review the text replacement |
 | Ask about your front window | Opt-in screen context and local inference |
 
-The decision model classifies the goal before it can choose a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
+The decision model classifies the goal before it can choose a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Exact commands such as “Open Chrome”, “Next tab” and “Scroll down” skip model inference. Browser shortcuts require app control and a focused browser. Web searches send the requested terms to Google. Web playback uses YouTube. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
 
 ### Voice and window controls
 

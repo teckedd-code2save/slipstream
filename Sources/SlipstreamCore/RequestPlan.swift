@@ -8,6 +8,7 @@ enum RequestWords {
 }
 
 public enum RequestPlan: Equatable, Sendable {
+    case browser(BrowserCommand, InstalledTool)
     case ignore, conversation, controls, clarify, transaction, execute([WorkspaceStep])
 }
 
@@ -78,6 +79,9 @@ public struct RequestMenu: Sendable {
     /// Use the same inference protocol in production and in the offline evaluation.
     /// No tool, app name, screen text or conversation history can steer the first vote.
     @MainActor public func decide(model: String, docked: Bool = false, send: ([String: Any]) async throws -> Data) async throws -> RequestPlan {
+        try Task.checkCancellation()
+        if let instant = InstantCommand.plan(input, catalog: catalog) { return instant }
+
         func choose(_ prompt: String, from labels: [String], examples: [(String, String)] = [],
                     details: String = "") async throws -> String? {
             try Task.checkCancellation()

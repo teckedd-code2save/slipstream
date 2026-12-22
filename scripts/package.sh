@@ -63,6 +63,7 @@ mkdir -p "$APP/Contents/Resources/Licenses"
 cp .runtime/whisper/LICENSE "$APP/Contents/Resources/Licenses/whisper.cpp.txt"
 curl --fail --location --retry 3 "https://raw.githubusercontent.com/ollama/ollama/$OLLAMA_VERSION/LICENSE" -o "$APP/Contents/Resources/Licenses/ollama.txt"
 cp LICENSE "$APP/Contents/Resources/Licenses/Slipstream.txt"
+cp Resources/Freefall-LICENSE.txt "$APP/Contents/Resources/Licenses/Freefall.txt"
 swift scripts/icon.swift "$OUT"
 iconutil -c icns "$OUT/Slipstream.iconset" -o "$APP/Contents/Resources/Slipstream.icns"
 sign_code() {

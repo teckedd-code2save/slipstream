@@ -4,6 +4,7 @@ on:
   pull_request:
     paths: &routing_paths
       - 'Sources/SlipstreamCore/RequestPlan.swift'
+      - 'Sources/SlipstreamCore/InstantCommand.swift'
       - 'Sources/SlipstreamCore/ToolIntent.swift'
       - 'Sources/SlipstreamCore/WorkspacePlan.swift'
       - 'scripts/evaluate-routing.swift'
