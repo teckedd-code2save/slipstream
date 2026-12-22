@@ -8,12 +8,12 @@
 
 A native, open-source, local-first AI assistant that understands your voice and your active window and helps you act — with your approval.
 
-[![Download](https://img.shields.io/badge/Download-macOS%20preview-9a91ed?style=flat-square)](https://github.com/teckedd-code2save/slipstream/releases)
+[![Download](https://img.shields.io/badge/Download-macOS%20preview-9a91ed?style=flat-square)](https://slipstream-dun.vercel.app/#downloads)
 [![Build](https://github.com/teckedd-code2save/slipstream/actions/workflows/macos.yml/badge.svg)](https://github.com/teckedd-code2save/slipstream/actions/workflows/macos.yml)
-[![macOS](https://img.shields.io/badge/macOS-14%2B-252529?style=flat-square)](https://github.com/teckedd-code2save/slipstream/releases)
+[![macOS](https://img.shields.io/badge/macOS-14%2B-252529?style=flat-square)](https://slipstream-dun.vercel.app/#downloads)
 [![License](https://img.shields.io/badge/license-MIT-646477?style=flat-square)](LICENSE)
 
-[Website](https://slipstream-dun.vercel.app/) · [Download](https://github.com/teckedd-code2save/slipstream/releases) · [Documentation](docs/ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md)
+[Website](https://slipstream-dun.vercel.app/) · [Download](https://slipstream-dun.vercel.app/#downloads) · [Documentation](docs/ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md)
 
 <img src="docs/assets/slipstream-desktop.webp" alt="Slipstream floating glass assistant design reference" width="100%">
 
@@ -63,7 +63,7 @@ The planner can select the current default mail handler and request a blank draf
 
 ## Get started
 
-1. Download the appropriate DMG from [GitHub Releases](https://github.com/teckedd-code2save/slipstream/releases).
+1. Choose Apple Silicon or Intel on the [download page](https://slipstream-dun.vercel.app/#downloads). [Build 188c41a2d700](https://github.com/teckedd-code2save/slipstream/releases/tag/preview-188c41a2d700) includes the new voice dock and persistent S icon.
 2. Move Slipstream to Applications and open it. Requires macOS 14 or later.
 3. Choose the recommended local model, download and verify it, then grant only the permissions you want.
 4. Say **Hey Slippy** or use **Option + Space** to expand the dock.
@@ -72,7 +72,7 @@ GitHub preview DMGs use ad-hoc signatures. To distribute your own build, follow 
 
 ### Updating
 
-Quit Slipstream and replace the application in Applications. **Keep `~/Library/Application Support/Slipstream`** — model weights and partial downloads are outside the app bundle. Setup detects existing models and verifies them rather than downloading them again. macOS may request permissions again after updating.
+Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, eject the disk image, then launch Slipstream from Applications. Starting in 0.2.0, compare the build ID under the S menu with the DMG filename. **Keep `~/Library/Application Support/Slipstream`** — model weights and partial downloads are outside the app bundle. Setup detects existing models and verifies them rather than downloading them again. macOS may request permissions again after updating.
 
 ## Example requests and intended outcomes
 

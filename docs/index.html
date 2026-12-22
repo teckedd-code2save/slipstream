@@ -19,7 +19,7 @@
     <nav aria-label="Main navigation">
       <a href="#experience">Experience</a><a href="#architecture">Architecture</a><a href="#local">Local models</a><a href="https://github.com/teckedd-code2save/slipstream">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
-    <a class="nav-cta" href="https://github.com/teckedd-code2save/slipstream/releases">Download <span aria-hidden="true">↓</span></a>
+    <a class="nav-cta" href="#downloads">Download <span aria-hidden="true">↓</span></a>
   </header>
   <main id="main">
     <section class="hero shell" aria-labelledby="headline">
@@ -27,11 +27,12 @@
         <p class="eyebrow"><span class="dot"></span> Open-source developer preview</p>
         <h1 id="headline">Your Mac.<br><span>Your models.</span></h1>
         <p class="lead">An AI assistant that lives naturally on your desktop. See, speak, and act with local intelligence — always on your terms.</p>
-        <div class="actions">
-          <a class="primary" href="https://github.com/teckedd-code2save/slipstream/releases">Download for macOS <span aria-hidden="true">↓</span></a>
-          <a class="secondary" href="https://github.com/teckedd-code2save/slipstream">View source <span aria-hidden="true">↗</span></a>
+        <div class="actions" id="downloads">
+          <a id="arm" class="primary" href="https://github.com/teckedd-code2save/slipstream/releases/download/preview-188c41a2d700/Slipstream-188c41a2d700-macos-arm64.dmg">Apple Silicon <span aria-hidden="true">↓</span></a>
+          <a id="intel" class="secondary" href="https://github.com/teckedd-code2save/slipstream/releases/download/preview-188c41a2d700/Slipstream-188c41a2d700-macos-x86_64.dmg">Intel <span aria-hidden="true">↓</span></a>
         </div>
-        <p class="compat">macOS 14+ <span>·</span> Apple Silicon &amp; Intel <span>·</span> MIT licensed</p>
+        <p class="compat">macOS 14+ <span>·</span> <a id="preview" href="https://github.com/teckedd-code2save/slipstream/releases/tag/preview-188c41a2d700">Build 188c41a2d700</a></p>
+        <p class="compat">Updating? Quit Slipstream from the menu bar, replace it in Applications and reopen it there.</p>
       </div>
       <figure class="hero-shot">
         <img src="assets/slipstream-desktop.webp" width="1672" height="941" alt="Design preview of Slipstream's translucent floating assistant bubble on a lavender macOS desktop" fetchpriority="high">
@@ -84,5 +85,33 @@
     <div class="foot-links"><a href="https://github.com/teckedd-code2save/slipstream">Source</a><a href="https://github.com/teckedd-code2save/slipstream/issues">Issues</a><a href="https://github.com/teckedd-code2save/slipstream/blob/main/SECURITY.md">Security</a><a href="https://github.com/teckedd-code2save/slipstream/blob/main/LICENSE">MIT License</a></div>
     <p class="legal">Developer preview. Builds are ad-hoc signed, not notarized; physical-device validation is ongoing.</p>
   </footer>
+  <script>
+    // A rerun can publish an older commit after a newer one. Prefer commit time.
+    const releasesURL = 'https://github.com/teckedd-code2save/slipstream/releases';
+    const preview = document.getElementById('preview');
+    function selectPreview(releases) {
+      const builds = releases.filter(r => Date.parse(r.created_at) >= Date.parse('2026-12-22T14:53:06Z') &&
+        !r.draft && r.tag_name.startsWith('preview-') && r.published_at);
+      builds.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      for (const release of builds) {
+        const revision = release.tag_name.slice(8);
+        if (revision.length !== 12 || ![...revision].every(c => '0123456789abcdef'.includes(c))) continue;
+        const files = release.assets.filter(a => a.state === 'uploaded' && a.size > 0).map(a => a.name);
+        const arm = 'Slipstream-' + revision + '-macos-arm64.dmg';
+        const intel = 'Slipstream-' + revision + '-macos-x86_64.dmg';
+        if (![arm, intel, 'checksums.sha256'].every(name => files.includes(name))) continue;
+        const path = releasesURL + '/download/' + release.tag_name + '/';
+        document.getElementById('arm').href = path + arm;
+        document.getElementById('intel').href = path + intel;
+        preview.href = releasesURL + '/tag/' + release.tag_name;
+        preview.textContent = 'Build ' + revision;
+        break;
+      }
+    }
+    fetch('https://api.github.com/repos/teckedd-code2save/slipstream/releases?per_page=30', {credentials: 'omit'})
+      .then(response => response.ok ? response.json() : [])
+      .then(selectPreview)
+      .catch(() => {}); // Static links still work when the API is unavailable.
+  </script>
 </body>
 </html>
