@@ -28,10 +28,10 @@
         <h1 id="headline">Your Mac.<br><span>Your models.</span></h1>
         <p class="lead">An AI assistant that lives naturally on your desktop. See, speak, and act with local intelligence — always on your terms.</p>
         <div class="actions" id="downloads">
-          <a id="arm" class="primary" href="https://github.com/teckedd-code2save/slipstream/releases/download/preview-188c41a2d700/Slipstream-188c41a2d700-macos-arm64.dmg">Apple Silicon <span aria-hidden="true">↓</span></a>
-          <a id="intel" class="secondary" href="https://github.com/teckedd-code2save/slipstream/releases/download/preview-188c41a2d700/Slipstream-188c41a2d700-macos-x86_64.dmg">Intel <span aria-hidden="true">↓</span></a>
+          <a id="arm" class="primary" href="https://github.com/teckedd-code2save/slipstream/releases/download/preview-bf7dd381022f/Slipstream-bf7dd381022f-macos-arm64.dmg">Apple Silicon <span aria-hidden="true">↓</span></a>
+          <a id="intel" class="secondary" href="https://github.com/teckedd-code2save/slipstream/releases/download/preview-bf7dd381022f/Slipstream-bf7dd381022f-macos-x86_64.dmg">Intel <span aria-hidden="true">↓</span></a>
         </div>
-        <p class="compat">macOS 14+ <span>·</span> <a id="preview" href="https://github.com/teckedd-code2save/slipstream/releases/tag/preview-188c41a2d700">Build 188c41a2d700</a></p>
+        <p class="compat">macOS 14+ <span>·</span> <a id="preview" href="https://github.com/teckedd-code2save/slipstream/releases/tag/preview-bf7dd381022f">Build bf7dd381022f</a></p>
         <p class="compat">Updating? Quit Slipstream from the menu bar, replace it in Applications and reopen it there.</p>
       </div>
       <figure class="hero-shot">
@@ -51,8 +51,8 @@
       <div class="section-heading"><h2 id="architecture-title">From request to action.</h2><p>Voice and text follow the same path. Slipstream matches your request to apps and controls available on your Mac.</p></div>
       <ol class="pipeline" aria-label="How a desktop request works">
         <li><strong>Listen</strong><span>Voice or text, with optional window context</span></li>
-        <li><strong>Decide</strong><span>A local model interprets your goal</span></li>
-        <li><strong>Plan</strong><span>Simple matches go straight to validation. The planner handles extra steps.</span></li>
+        <li><strong>Discover</strong><span>macOS identifies apps, running processes and registered handlers.</span></li>
+        <li><strong>Plan</strong><span>The model decides whether to act and chooses from the available tools.</span></li>
         <li><strong>Check</strong><span>Rules allow, ask for approval or block</span></li>
         <li><strong>Act and verify</strong><span>Native macOS code runs the action and checks the result</span></li>
       </ol>
@@ -90,7 +90,7 @@
     const releasesURL = 'https://github.com/teckedd-code2save/slipstream/releases';
     const preview = document.getElementById('preview');
     function selectPreview(releases) {
-      const builds = releases.filter(r => Date.parse(r.created_at) >= Date.parse('2026-12-22T14:53:06Z') &&
+      const builds = releases.filter(r => Date.parse(r.created_at) >= Date.parse('2026-12-22T16:10:07Z') &&
         !r.draft && r.tag_name.startsWith('preview-') && r.published_at);
       builds.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
       for (const release of builds) {
