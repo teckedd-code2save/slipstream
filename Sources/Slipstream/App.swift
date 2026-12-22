@@ -26,6 +26,16 @@ final class BubblePanel: NSPanel {
     var statusItem: NSStatusItem?
     var panel: BubblePanel?
     private var dock: NSPanel?
+    private lazy var guide = PermissionGuide(state: state) { [weak self] destination in
+        guard let self else { return }
+        if destination == .setup {
+            self.state.setupPage = 3
+            self.showSetup()
+        } else {
+            self.state.settingsTab = destination == .privacy ? "Privacy" : "General"
+            self.showSettings()
+        }
+    }
     private var resumeAfterWake = false
     private var suspended = Set<Notification.Name>()
     var setup: NSWindow?
@@ -41,6 +51,11 @@ final class BubblePanel: NSPanel {
     var handler: EventHandlerRef?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory); state.applyAppearance()
+        state.onPrivacyVisit = { [weak self] access in
+            guard let self else { return }
+            self.guide.begin(access, from: self.setup?.isVisible == true ? .setup :
+                (self.state.settingsTab == "Privacy" ? .privacy : .settings))
+        }
         state.onShowBubble = { [weak self] in self?.showBubble() }
         state.onShowSettings = { [weak self] in self?.showSettings() }
         state.onShowSetup = { [weak self] in self?.showSetup() }
@@ -79,6 +94,7 @@ final class BubblePanel: NSPanel {
             let token = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
+                    self.guide.finish()
                     self.suspended.insert(name)
                     self.resumeAfterWake = self.resumeAfterWake || self.state.activeListening
                     self.state.stopActiveListening()
@@ -117,6 +133,10 @@ final class BubblePanel: NSPanel {
         // Mouse-only monitoring is scoped to a visible bubble. No global key logging.
         Task {
             await state.refresh()
+            if guide.restore() {
+                if settings?.isVisible == true { state.startLaunchListening() }
+                return
+            }
             if !state.ready { showSetup() }
             else if settings?.isVisible != true && setup?.isVisible != true {
                 state.startLaunchListening()
@@ -259,6 +279,7 @@ final class BubblePanel: NSPanel {
         state.stopActiveListening(); dismissBubble()
         settings?.orderOut(nil)
         if setup == nil { setup = makeWindow(title:"Set up Slipstream",size:NSSize(width:850,height:640),content:SetupView(state:state)) }
+        setup?.delegate = self
         NSApp.activate(ignoringOtherApps:true); setup?.makeKeyAndOrderFront(nil); setup?.orderFrontRegardless()
     }
     @objc func showSettings() {
@@ -273,7 +294,9 @@ final class BubblePanel: NSPanel {
         NSApp.activate(ignoringOtherApps:true); settings?.makeKeyAndOrderFront(nil); settings?.orderFrontRegardless()
     }
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === settings else { return }
+        guard let window = notification.object as? NSWindow, window === settings || window === setup else { return }
+        guide.finish()
+        guard window === settings else { return }
         state.refreshAccess()
         if !couldListenBeforeSettings && suspended.isEmpty { state.startLaunchListening() }
     }

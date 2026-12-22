@@ -4,7 +4,10 @@ import SlipstreamCore
 struct SettingsView: View {
     @ObservedObject var state: AssistantState
     @AppStorage("preferAppleSpeech") private var preferApple = false
-    @State private var tab = "General"
+    private var tab: String {
+        get { state.settingsTab }
+        nonmutating set { state.settingsTab = newValue }
+    }
     @State private var removal: ModelProfile?
     private let tabs = [("General","gearshape"),("Models","cpu"),("Voice","waveform"),("Privacy","checkmark.shield"),("About","info.circle")]
     var body: some View {

@@ -3,7 +3,10 @@ import SlipstreamCore
 
 struct SetupView: View {
     @ObservedObject var state: AssistantState
-    @State private var page = 0
+    private var page: Int {
+        get { state.setupPage }
+        nonmutating set { state.setupPage = newValue }
+    }
     @State private var custom = false
     private let steps = ["Welcome","Your Mac","Set up","Permissions","Ready"]
     var body: some View {

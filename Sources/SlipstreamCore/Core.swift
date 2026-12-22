@@ -222,3 +222,32 @@ public enum LaunchListening {
         enabled && ready && microphoneEnabled && authorized && !alreadyListening
     }
 }
+
+
+/// A Settings visit owns one permission. Opening the pane never implies consent.
+public struct PermissionVisit: Codable, Equatable, Sendable {
+    public enum Destination: String, Codable, Sendable { case setup, settings, privacy }
+    public enum Phase: Equatable { case opening, waiting, granted, returned, expired }
+    public let permission: String
+    public let destination: Destination
+    public let bundleID: String?
+    public let started: Date
+    public private(set) var enteredSettings = false
+
+    public init(permission: String, destination: Destination, bundleID: String?, started: Date = Date()) {
+        self.permission = permission
+        self.destination = destination
+        self.bundleID = bundleID
+        self.started = started
+    }
+
+    public mutating func observe(settingsActive: Bool, returned: Bool, allowed: Bool, now: Date = Date()) -> Phase {
+        let age = now.timeIntervalSince(started)
+        guard age >= 0, age < 600 else { return .expired }
+        if settingsActive { enteredSettings = true }
+        if enteredSettings && returned { return .returned }
+        if allowed { return .granted }
+        if enteredSettings { return .waiting }
+        return age < 15 ? .opening : .expired
+    }
+}

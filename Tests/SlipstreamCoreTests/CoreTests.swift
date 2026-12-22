@@ -136,4 +136,23 @@ extension CoreTests {
         XCTAssertEqual(VoiceActivation.command(from: "Hey Slippy, open Chrome."), "open Chrome")
         XCTAssertNil(VoiceActivation.command(from: "Open Chrome"))
     }
+
+    func testPermissionVisitKeepsStepUntilRealGrantOrBack() throws {
+        let now = Date()
+        var visit = PermissionVisit(permission: "accessibility", destination: .setup, bundleID: "example.app", started: now)
+        XCTAssertEqual(visit.observe(settingsActive: false, returned: true, allowed: false), .opening)
+        XCTAssertEqual(visit.observe(settingsActive: true, returned: false, allowed: false), .waiting)
+        let saved = try JSONEncoder().encode(visit)
+        var resumed = try JSONDecoder().decode(PermissionVisit.self, from: saved)
+        XCTAssertEqual(resumed, visit)
+        XCTAssertEqual(resumed.observe(settingsActive: false, returned: false, allowed: false), .waiting)
+        XCTAssertEqual(resumed.observe(settingsActive: false, returned: true, allowed: false), .returned)
+        XCTAssertEqual(visit.observe(settingsActive: true, returned: false, allowed: true), .granted)
+        XCTAssertEqual(visit.observe(settingsActive: true, returned: false, allowed: true, now: now.addingTimeInterval(601)), .expired)
+    }
+    func testNativeGrantWithoutSettings() {
+        var visit = PermissionVisit(permission: "microphone", destination: .settings, bundleID: nil)
+        XCTAssertEqual(visit.observe(settingsActive: false, returned: true, allowed: true), .granted)
+        XCTAssertFalse(visit.enteredSettings)
+    }
 }

@@ -49,7 +49,24 @@ import SlipstreamCore
     private var accessTask: Task<Void, Never>?
     private var warming = false
 
+    var onPrivacyVisit: ((Access) -> Void)?
+    @Published var setupPage = 0
+    @Published var settingsTab = "General"
+
+    func selectControlTarget(_ bundleID: String) {
+        permissionTarget = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
+    }
+
+    func samplePermission(_ access: Access) -> Bool {
+        let allowed = access.granted || (access == .accessibility && Access.canControl(permissionTarget))
+        if grantedAccess.contains(access) != allowed {
+            if allowed { grantedAccess.insert(access) } else { grantedAccess.remove(access) }
+        }
+        return allowed
+    }
+
     func openPrivacy(_ access: Access) {
+        onPrivacyVisit?(access)
         if access == .screen { screenRequested = true }
         access.openSettings()
     }
@@ -62,8 +79,8 @@ import SlipstreamCore
         refreshAccess()
     }
 
-    func refreshAccess() {
-        let probeScreen = useScreen && (screenRequested || Access.screenKitAuthorized || liveWindow)
+    func refreshAccess(after access: Access? = nil) {
+        let probeScreen = useScreen && (access == .screen || screenRequested || Access.screenKitAuthorized || liveWindow)
         screenRequested = false
         updateAccess()
         accessTask?.cancel()
@@ -170,6 +187,7 @@ import SlipstreamCore
         if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access == .screen { stopWindowFeed() } }
         else {
             if access == .screen { screenRequested = true }
+            if !grantedAccess.contains(access) { onPrivacyVisit?(access) }
             Task {
                 await access.request(target: permissionTarget)
                 if access == .microphone { startLaunchListening() }
