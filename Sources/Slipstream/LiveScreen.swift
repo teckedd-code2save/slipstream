@@ -79,9 +79,7 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             guard token == id, !Task.isCancelled else { try? await capture.stopCapture(); return }
         } catch {
             if token == id {
-                if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue {
-                    Access.screenKitAuthorized = false
-                }
+                Access.captureFailed(error)
                 stop()
             }
         }

@@ -21,6 +21,17 @@ final class WorkspaceTests: XCTestCase {
         return ToolCatalog([mail, browser, tool("r", "JetBrains Rider", [.open, .interact])])
     }
 
+    @MainActor func testDockedSpeech() async throws {
+        let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
+            Data(#"{"choice":"command"}"#.utf8)
+        }
+        XCTAssertEqual(direct, .execute([WorkspaceStep(kind: .open, tool: browser, query: "")]))
+        let ambient = try await RequestMenu("See you later", catalog: catalog).decide(model: "test", docked: true) { _ in
+            Data(#"{"choice":"conversation"}"#.utf8)
+        }
+        XCTAssertEqual(ambient, .ignore)
+    }
+
     func testMentionOrderFollowsRequestInsteadOfCatalogOrNameLength() {
         let apps = ToolCatalog([browser, tool("a", "Notes", [.open])])
         XCTAssertEqual(apps.mentions(in: "Open Notes and then Google Chrome and Notes").map(\.name),

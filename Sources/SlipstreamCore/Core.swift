@@ -124,8 +124,12 @@ public struct ExecutionSession: Sendable {
 }
 
 
-/// Background speech is addressed explicitly; visible voice sessions are conversational.
+/// Direct speech needs a visible voice surface.
 public enum VoiceActivation {
+    public static func acceptsDirectSpeech(expanded: Bool, docked: Bool, requireWakePhrase: Bool) -> Bool {
+        expanded || (docked && !requireWakePhrase)
+    }
+
     private static func afterName(_ transcript: String) -> String? {
         let words = transcript.split { $0.isWhitespace || $0.isPunctuation }
         guard !words.isEmpty else { return nil }
@@ -223,6 +227,20 @@ public enum LaunchListening {
     }
 }
 
+
+/// Pause automatic capture retries on a real denial even if preflight lags behind.
+public struct ScreenConsent: Sendable {
+    private var declined = false
+    private var previouslyEnabled = false
+    public init() {}
+    public mutating func observe(enabled: Bool) -> Bool {
+        if enabled && !previouslyEnabled { declined = false }
+        previouslyEnabled = enabled
+        return enabled && !declined
+    }
+    public mutating func denied() { declined = true }
+    public mutating func retry() { declined = false }
+}
 
 /// A Settings visit owns one permission. Opening the pane never implies consent.
 public struct PermissionVisit: Codable, Equatable, Sendable {

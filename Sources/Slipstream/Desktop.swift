@@ -46,14 +46,11 @@ enum Access: String, CaseIterable, Identifiable {
         return Desktop.attribute(target, kAXRoleAttribute) != nil
     }
 
-    @MainActor static var screenKitAuthorized = false
-    // ScreenCaptureKit enumeration can display a consent sheet. Only a Grant click may initiate it.
-    @MainActor private static func requestScreen() async {
-        if CGPreflightScreenCaptureAccess() { screenKitAuthorized = false; return }
-        do {
-            _ = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            screenKitAuthorized = true
-        } catch { screenKitAuthorized = false }
+    @MainActor static var screenConsent = ScreenConsent()
+    @MainActor private static var requestedScreen = false
+
+    @MainActor static func captureFailed(_ error: Error) {
+        if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue { screenConsent.denied() }
     }
 
     var title: String { switch self { case .microphone: return "Microphone"; case .screen: return "Screen recording"; case .accessibility: return Self.scoped ? "App control" : "Accessibility" } }
@@ -62,7 +59,7 @@ enum Access: String, CaseIterable, Identifiable {
     @MainActor var granted: Bool {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        case .screen: return CGPreflightScreenCaptureAccess() || Self.screenKitAuthorized
+        case .screen: return Self.screenConsent.observe(enabled: CGPreflightScreenCaptureAccess())
         case .accessibility: return Self.systemControl
         }
     }
@@ -73,7 +70,12 @@ enum Access: String, CaseIterable, Identifiable {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
             else { openSettings() }
         case .screen:
-            await Self.requestScreen()
+            Self.screenConsent.retry()
+            if granted { return }
+            if !Self.requestedScreen {
+                Self.requestedScreen = true
+                if CGRequestScreenCaptureAccess() { return }
+            }
             if !granted { openSettings() }
         case .accessibility:
             if let target, Self.canControl(target, prompt: true) { return }
@@ -152,7 +154,7 @@ struct DesktopContext {
             }
             let pid = app.processIdentifier
             if let expected, expected != pid { return fallback }
-            guard Access.canControl(pid, prompt: expected == nil) else {
+            guard Access.canControl(pid) else {
                 return "Results opened. Allow control of \(app.localizedName ?? "your browser") to select a video."
             }
             expected = pid
@@ -277,7 +279,7 @@ struct DesktopContext {
                 if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
             } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
             } catch is CancellationError { throw CancellationError() }
-            catch { Access.screenKitAuthorized = false; rows.append("Window capture unavailable; using accessible controls only.") }
+            catch { Access.captureFailed(error); rows.append("Window capture unavailable; using accessible controls only.") }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }
         return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
     }

@@ -61,6 +61,7 @@ import FoundationNetworking
             switch resolved {
             case .execute(let steps):
                 actual = steps.map { $0.kind.rawValue + " " + $0.app }.joined(separator: ",")
+            case .ignore: actual = "ignore"
             case .conversation: actual = "answer"
             case .controls: actual = "current window"
             case .clarify: actual = "clarify"

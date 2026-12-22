@@ -45,6 +45,8 @@ import SlipstreamCore
     @Published var useAccessibility: Bool { didSet { UserDefaults.standard.set(useAccessibility, forKey: "useAccessibility") } }
     @Published private(set) var grantedAccess = Set<Access>()
     @Published private(set) var permissionTarget: pid_t?
+    private var permissionBundle: String?
+    @Published private(set) var requestingAccess: Access?
     private var warming = false
 
     var onPrivacyVisit: ((Access) -> Void)?
@@ -52,10 +54,21 @@ import SlipstreamCore
     @Published var settingsTab = "General"
 
     func selectControlTarget(_ bundleID: String) {
-        permissionTarget = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
+        permissionBundle = bundleID
+        resolvePermissionTarget()
+    }
+
+    private func resolvePermissionTarget() {
+        guard let bundleID = permissionBundle else { return }
+        if let pid = permissionTarget, let current = NSRunningApplication(processIdentifier: pid),
+           !current.isTerminated, current.bundleIdentifier == bundleID { return }
+        let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .first { !$0.isTerminated && $0.activationPolicy == .regular }?.processIdentifier
+        if permissionTarget != pid { permissionTarget = pid }
     }
 
     func samplePermission(_ access: Access) -> Bool {
+        if access == .accessibility { resolvePermissionTarget() }
         let allowed = access.granted || (access == .accessibility && Access.canControl(permissionTarget))
         if grantedAccess.contains(access) != allowed {
             if allowed { grantedAccess.insert(access) } else { grantedAccess.remove(access) }
@@ -71,18 +84,22 @@ import SlipstreamCore
     func settingsOpened() {
         if let pid = lastPID, let app = NSRunningApplication(processIdentifier: pid),
            app.bundleIdentifier != "com.apple.systempreferences" {
+            permissionBundle = app.bundleIdentifier
             permissionTarget = pid
         }
         refreshAccess()
     }
 
     func refreshAccess(after access: Access? = nil) {
+        let hadMic = grantedAccess.contains(.microphone)
         updateAccess()
+        if hadMic && !grantedAccess.contains(.microphone) && activeListening { stopActiveListening() }
         if activeListening && windowFeed == nil { startWindowFeed(id: listeningID) }
         if !Access.screen.granted && windowFeed != nil { stopWindowFeed() }
     }
 
     private func updateAccess() {
+        resolvePermissionTarget()
         var current = Set(Access.allCases.filter { $0.granted })
         if Access.canControl(permissionTarget) { current.insert(.accessibility) }
         if current != grantedAccess { grantedAccess = current }
@@ -146,15 +163,16 @@ import SlipstreamCore
     @Published var activeListening = false
     @Published var activeTranscript = ""
     @Published var inputLevel = 0.0
-    @Published var hearingWake = false
     @Published var listeningStatus = ""
+    @Published var requireWakePhrase = UserDefaults.standard.bool(forKey: "requireWakePhrase") {
+        didSet { UserDefaults.standard.set(requireWakePhrase, forKey: "requireWakePhrase") }
+    }
     var bubbleVisible = false
+    var canHearDock: () -> Bool = { false }
     var onWorkspaceComplete: (() -> Void)?
-    // An answer staying visible must not turn every subsequent conversation
-    // in the room into a fresh command.
-    var directedUntil = Date.distantPast
-    func expectSpeech() { directedUntil = Date().addingTimeInterval(15) }
-    private var expectingSpeech: Bool { bubbleVisible && Date() < directedUntil }
+    private var acceptsSpeech: Bool {
+        VoiceActivation.acceptsDirectSpeech(expanded: bubbleVisible, docked: canHearDock(), requireWakePhrase: requireWakePhrase)
+    }
     var onShowBubble: (() -> Void)?
     private var activeSpeech: ActiveSpeechSession?
     private var listeningTask: Task<Void, Never>?
@@ -182,12 +200,20 @@ import SlipstreamCore
         switch access { case .microphone: useMicrophone = enabled; case .screen: useScreen = enabled; case .accessibility: useAccessibility = enabled }
         if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access == .screen { stopWindowFeed() } }
         else {
-            if !grantedAccess.contains(access) { onPrivacyVisit?(access) }
-            Task {
-                await access.request(target: permissionTarget)
+            guard requestingAccess == nil else { return }
+            if samplePermission(access) {
                 if access == .microphone { startLaunchListening() }
-                updateAccess()
-                if activeListening && windowFeed == nil { startWindowFeed(id: listeningID) }
+                refreshAccess(after: access)
+                return
+            }
+            requestingAccess = access
+            let target = permissionTarget
+            onPrivacyVisit?(access)
+            Task {
+                defer { requestingAccess = nil }
+                await access.request(target: target)
+                refreshAccess(after: access)
+                if access == .microphone && Access.microphone.granted { startLaunchListening() }
             }
         }
     }
@@ -278,7 +304,7 @@ import SlipstreamCore
             defer {
                 if self.listeningID == id {
                     self.stopWindowFeed(); self.activeListening = false; self.activeSpeech = nil; self.listeningTask = nil
-                    self.inputLevel = 0; self.hearingWake = false
+                    self.inputLevel = 0
                     self.activeTranscript = ""; self.listeningStatus = ""
                 }
             }
@@ -309,14 +335,12 @@ import SlipstreamCore
                             if self.listeningStatus != value { self.listeningStatus = value }
                         }, partial: { [weak self] text in
                             guard let self, self.listeningID == id else { return }
-                            self.hearingWake = VoiceActivation.isWakeWord(text) || VoiceActivation.command(from: text) != nil
-                            if self.bubbleVisible && (self.expectingSpeech || self.hearingWake) && self.phase == "idle" && self.prompt.isEmpty {
+                            if self.bubbleVisible && self.phase == "idle" && self.prompt.isEmpty {
                                 if !text.isEmpty && self.activeTranscript.isEmpty { self.response = "" }
                                 self.activeTranscript = text
                             }
                         }, utterance: { [weak self] text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
-                            self.hearingWake = false
                             self.handleUtterance(text)
                         })
                         break
@@ -344,30 +368,29 @@ import SlipstreamCore
         listeningID = UUID(); stopWindowFeed()
         listeningTask?.cancel(); listeningTask = nil
         activeSpeech?.stop(); activeSpeech = nil
-        inputLevel = 0; hearingWake = false
+        inputLevel = 0
         activeListening = false; activeTranscript = ""; listeningStatus = ""
     }
     private func handleUtterance(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        // Discard unaddressed background speech before updating captions.
-        if expectingSpeech && phase == "idle" && prompt.isEmpty { activeTranscript = clean }
-        // In the background, require the assistant's name to avoid ambient requests.
         if VoiceActivation.isWakeWord(clean) {
             if phase == "idle" {
                 onShowBubble?()
-                expectSpeech()
                 response = ""
                 activeTranscript = ""
             }
             return
         }
         let addressed = VoiceActivation.command(from: clean)
-        guard let command = addressed ?? (bubbleVisible && (expectingSpeech || phase != "idle") ? clean : nil) else { return }
+        guard acceptsSpeech || addressed != nil else { return }
+        let docked = !bubbleVisible && addressed == nil
+        let command = addressed ?? clean
         let lower = command.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
         if lower == "stop listening" { stopActiveListening(); return }
         if ["stop", "cancel", "stop task", "cancel action"].contains(lower) { cancel(); response = "Stopped."; return }
         if phase == "approval" {
+            guard bubbleVisible || addressed != nil else { return }
             if lower == "confirm" || lower == "confirm action" { confirm() }
             else if lower == "cancel" || lower == "cancel action" { cancel() }
             return
@@ -375,19 +398,17 @@ import SlipstreamCore
         guard phase == "idle", work == nil, pending == nil else { return }
         // Do not overwrite a separately typed draft.
         guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        onShowBubble?()
-        activeTranscript = clean
+        if !docked { onShowBubble?() }
         prompt = String(command.prefix(4000))
-        submit()
+        submit(docked: docked)
     }
-    func submit() {
+    func submit(docked: Bool = false) {
         let input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, work == nil, pending == nil, pendingSteps.isEmpty, phase == "idle" else { return }
         guard ready, !installing else { onShowSetup?(); return }
         let token = UUID()
         generation = token
         phase = "thinking"
-        directedUntil = .distantPast
         activeTranscript = ""
         response = ""
         prompt = ""
@@ -403,10 +424,18 @@ import SlipstreamCore
                 try Task.checkCancellation()
                 guard generation == token else { return }
                 let menu = RequestMenu(input, catalog: catalog)
-                let plan = try await runtime.understand(menu, model: model)
+                let plan = try await runtime.understand(menu, model: model, docked: docked)
                 try Task.checkCancellation()
                 guard generation == token else { return }
+                if docked {
+                    guard acceptsSpeech, taskPID == lastPID, plan != .ignore, plan != .clarify else {
+                        execution = nil
+                        return
+                    }
+                    onShowBubble?()
+                }
                 switch plan {
+                case .ignore: execution = nil; return
                 case .execute(let steps):
                     let review = ActionGate.needsReview(steps, request: input)
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
@@ -464,7 +493,7 @@ import SlipstreamCore
                 if let app = NSWorkspace.shared.frontmostApplication,
                    app.bundleURL?.resolvingSymlinksInPath() == result.destination,
                    app.processIdentifier == lastPID {
-                    guard Access.canControl(app.processIdentifier, prompt: true) else {
+                    guard Access.canControl(app.processIdentifier) else {
                         throw RuntimeError.message(result.summary + " Allow control of this app in Privacy & Security.")
                     }
                     guard Desktop.focusedWindow(app.processIdentifier) != nil else {

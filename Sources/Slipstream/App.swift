@@ -56,6 +56,11 @@ final class BubblePanel: NSPanel {
             self.guide.begin(access, from: self.setup?.isVisible == true ? .setup :
                 (self.state.settingsTab == "Privacy" ? .privacy : .settings))
         }
+        state.canHearDock = { [weak self] in
+            guard let self else { return false }
+            return self.dock?.isVisible == true && self.settings?.isVisible != true &&
+                self.setup?.isVisible != true && self.suspended.isEmpty
+        }
         state.onShowBubble = { [weak self] in self?.showBubble() }
         state.onWorkspaceComplete = { [weak self] in self?.dismissBubble() }
         state.onShowSettings = { [weak self] in self?.showSettings() }
@@ -195,7 +200,7 @@ final class BubblePanel: NSPanel {
             return
         }
         if dock == nil {
-            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 150, height: 38),
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 130, height: 38),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.isOpaque = false
             p.backgroundColor = .clear
@@ -242,7 +247,6 @@ final class BubblePanel: NSPanel {
     func showBubble() {
         if panel?.isVisible == true { return }
         state.bubbleVisible = true
-        state.expectSpeech()
         dock?.orderOut(nil)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {

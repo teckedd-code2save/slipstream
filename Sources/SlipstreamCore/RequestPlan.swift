@@ -8,7 +8,7 @@ enum RequestWords {
 }
 
 public enum RequestPlan: Equatable, Sendable {
-    case conversation, controls, clarify, execute([WorkspaceStep])
+    case ignore, conversation, controls, clarify, execute([WorkspaceStep])
 }
 
 /// One request, one immutable inventory. Decide whether to act without seeing tools. Every offered action
@@ -82,7 +82,7 @@ public struct RequestMenu: Sendable {
 
     /// Use the same inference protocol in production and in the offline evaluation.
     /// No tool, app name, screen text or conversation history can steer the first vote.
-    @MainActor public func decide(model: String, send: ([String: Any]) async throws -> Data) async throws -> RequestPlan {
+    @MainActor public func decide(model: String, docked: Bool = false, send: ([String: Any]) async throws -> Data) async throws -> RequestPlan {
         func choose(_ prompt: String, from labels: [String], examples: [(String, String)] = [],
                     details: String = "") async throws -> String? {
             try Task.checkCancellation()
@@ -117,6 +117,7 @@ public struct RequestMenu: Sendable {
                 ("How can I close Preview?", "question"),
                 ("Play a jazz mix in my browser", "command")
             ])
+        if docked && decision != "command" && decision != "question" { return .ignore }
         guard decision == "command" else { return .conversation }
 
         // A plan must cover the destination as well as its handler. Present

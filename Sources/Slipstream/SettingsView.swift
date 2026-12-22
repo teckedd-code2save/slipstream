@@ -103,7 +103,11 @@ struct SettingsView: View {
                 .onChange(of: preferApple) { _, _ in state.restartSpeechEngine() }
             GlassGroup {
                 LineRow(title:"Listen on launch") { Toggle("Listen on launch",isOn:$state.listenOnLaunch).labelsHidden().toggleStyle(.switch) }
-                Text("With microphone access, the top-center waveform shows live input. Say “Hey Slippy” to expand it.").font(.caption).foregroundStyle(.secondary)
+                Divider()
+                LineRow(title:"Require wake phrase when docked") {
+                    Toggle("Require wake phrase when docked", isOn:$state.requireWakePhrase).labelsHidden().toggleStyle(.switch)
+                }
+                Text(state.requireWakePhrase ? "Say “Hey Slippy” when docked. Speak directly while the bubble is open." : "Speak directly while the waveform is visible. Nearby voices can trigger requests.").font(.caption).foregroundStyle(.secondary)
                 Divider(); LineRow(title:"Window context for voice and text") { Toggle("Window context for voice and text",isOn:$state.includeScreen).labelsHidden().toggleStyle(.switch) }
                 Divider(); LineRow(title:"Stream window while listening") {
                     Toggle("Stream window while listening",isOn:$state.liveWindow).labelsHidden().toggleStyle(.switch)
@@ -113,7 +117,7 @@ struct SettingsView: View {
                 Divider(); LineRow(title:"Speech model") { Picker("Speech model",selection:$preferApple) { Text("Whisper Live").tag(false); Text("Apple Speech").tag(true) }.labelsHidden().frame(width:180).foregroundStyle(.secondary) }
                 Divider(); LineRow(title:"Microphone") { Text("System default").foregroundStyle(.secondary) }
             }
-            Text("Use the menu bar to stop or restart listening. Speech is transcribed and submitted automatically after a pause. When Slipstream is hidden, address it by name. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
+            Text("Use the menu bar to stop or restart listening. Speech is transcribed and submitted automatically after a pause. Say confirm or cancel for proposed actions. Stop listening from the menu bar at any time.").foregroundStyle(.secondary).font(.caption)
         }
     }
     var privacy: some View {

@@ -32,7 +32,7 @@ private struct VoiceWave: View {
     }
 }
 
-/// This panel never takes focus or enables unaddressed commands.
+/// Non-activating audio meter.
 struct ListeningDock: View {
     @ObservedObject var state: AssistantState
     let expand: () -> Void
@@ -41,15 +41,14 @@ struct ListeningDock: View {
             HStack(spacing: 12) {
                 SlipstreamMark().fill(lavender).frame(width: 19, height: 19)
                 VoiceWave(level: state.inputLevel)
-                Circle().fill(state.hearingWake ? Color.mint : Color.orange).frame(width: 6, height: 6)
             }
             .padding(.horizontal, 15).frame(height: 36)
             .background(Color.black.opacity(0.92), in: Capsule())
-            .overlay(Capsule().strokeBorder(lavender.opacity(state.hearingWake ? 0.9 : 0.3)))
+            .overlay(Capsule().strokeBorder(lavender.opacity(0.3)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Slipstream listening. Open assistant")
-        .help(state.listeningStatus + " · Say Hey Slippy")
+        .help(state.requireWakePhrase ? "Say Hey Slippy" : "Speak a request")
     }
 }
 
