@@ -13,6 +13,12 @@ jobs:
   evaluate:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen2.5:1.5b', 'qwen2.5vl:3b']
+    env:
+      PROFILE: ${{ matrix.model }}
     steps:
       - uses: actions/checkout@v4
       - name: Build decision evaluation
@@ -21,6 +27,6 @@ jobs:
         run: |
           docker run -d --name model -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 ollama/ollama:0.40.10
           curl --retry 8 --retry-connrefused --fail http://127.0.0.1:11434/api/version
-          docker exec model ollama pull qwen2.5:1.5b
-      - name: Evaluate the Essential profile on synthetic app data
-        run: /tmp/evaluate-routing qwen2.5:1.5b
+          docker exec model ollama pull "$PROFILE"
+      - name: Evaluate the selected profile on synthetic app data
+        run: /tmp/evaluate-routing "$PROFILE"

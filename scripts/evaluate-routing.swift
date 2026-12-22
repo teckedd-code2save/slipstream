@@ -33,11 +33,11 @@ import FoundationNetworking
             ("Play me a song", ["play Google Chrome"]),
             ("Play me a Swift tutorial", ["play Google Chrome"]),
             ("Search for juice vote", ["search Google Chrome"]),
-            ("What's going on?", ["answer","clarify"]),
+            ("What's going on?", ["answer"]),
             ("Open your eyes", ["answer","clarify"]),
             ("Don't open Chrome", ["answer","clarify"]),
             ("I need to send an email", ["compose Mail"]),
-            ("How do I quit Chrome?", ["answer","clarify"]),
+            ("How do I quit Chrome?", ["answer"]),
             ("Open Notes then open Rider", ["open Notes,open JetBrains Rider"])
         ]
         var failures = 0
@@ -62,9 +62,10 @@ import FoundationNetworking
             case .clarify: actual = "clarify"
             case nil: actual = "invalid"
             }
-            let passed = wanted.contains(actual)
+            let parsed = try? JSONDecoder().decode(RequestMenu.Response.self, from: Data(result.utf8))
+            let passed = parsed?.steps.isEmpty == false && wanted.contains(actual)
             if !passed { failures += 1 }
-            print(passed ? "PASS" : "MISS", phrase, "=>", actual, result)
+            print(passed ? "PASS" : "MISS", phrase, "=>", actual, result.replacingOccurrences(of: "\n", with: ""))
         }
         print(model, cases.count - failures, "of", cases.count, "matched")
         if failures > 0 { exit(1) }
