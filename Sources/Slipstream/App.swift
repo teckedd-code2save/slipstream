@@ -62,7 +62,10 @@ final class BubblePanel: NSPanel {
                 self.setup?.isVisible != true && !self.wakeRecovery.isSuspended
         }
         state.onShowBubble = { [weak self] in self?.showBubble(focusInput: false) }
-        state.onWorkspaceComplete = { [weak self] in self?.dismissBubble() }
+        state.onWorkspaceComplete = { [weak self] in
+            guard let self, self.state.response.isEmpty else { return }
+            self.dismissBubble()
+        }
         state.onShowSettings = { [weak self] in self?.showSettings() }
         state.onShowSetup = { [weak self] in self?.showSetup() }
         state.onReady = { [weak self] in
