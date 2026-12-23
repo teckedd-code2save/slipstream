@@ -214,16 +214,13 @@ struct MacHardware {
                 // The decoder can loop or return invalid JSON. Retry once with
                 // a little sampling and repetition pressure instead of failing
                 // the request or showing an empty answer.
+                // Keep the prompt byte-identical: adding an instruction here can
+                // itself trigger the repeat loop in the small model.
                 var options = payload["options"] as? [String: Any] ?? [:]
                 options["temperature"] = 0.2
                 options["seed"] = 43
                 options["repeat_penalty"] = 1.1
                 payload["options"] = options
-                let content = user["content"] as? String ?? ""
-                if !content.contains("Return a valid JSON object") {
-                    user["content"] = content + "\nReturn a valid JSON object matching the schema. If no permitted target fits, answer with target null."
-                    payload["messages"] = [["role":"system","content":system], user]
-                }
             }
             attempt += 1
         }
