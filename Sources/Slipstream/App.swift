@@ -61,7 +61,7 @@ final class BubblePanel: NSPanel {
             return self.state.activeListening && self.settings?.isVisible != true &&
                 self.setup?.isVisible != true && self.suspended.isEmpty
         }
-        state.onShowBubble = { [weak self] in self?.showBubble() }
+        state.onShowBubble = { [weak self] in self?.showBubble(focusInput: false) }
         state.onWorkspaceComplete = { [weak self] in self?.dismissBubble() }
         state.onShowSettings = { [weak self] in self?.showSettings() }
         state.onShowSetup = { [weak self] in self?.showSetup() }
@@ -180,12 +180,13 @@ final class BubblePanel: NSPanel {
         if result != noErr { state.notice = "Shortcut unavailable. Choose another in Settings." }
     }
     @objc func toggleBubble() {
-        if panel?.isVisible == true { dismissBubble() } else { showBubble() }
+        if panel?.isVisible == true { dismissBubble() } else { showBubble(focusInput: true) }
     }
     func dismissBubble() {
         guard panel?.isVisible == true else { return }
         stopOutsideMonitoring()
         state.bubbleVisible = false
+        state.focusPromptOnPresentation = false
         state.activeTranscript = ""
         state.response = ""
         if !state.activeListening || state.phase == "approval" {
@@ -207,7 +208,7 @@ final class BubblePanel: NSPanel {
             p.hidesOnDeactivate = false
             p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in self?.showBubble() })
+            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in self?.showBubble(focusInput: true) })
             dock = p
         }
         layoutPanels()
@@ -244,9 +245,10 @@ final class BubblePanel: NSPanel {
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor); self.localMouseMonitor = nil }
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor); self.globalMouseMonitor = nil }
     }
-    func showBubble() {
+    func showBubble(focusInput: Bool = false) {
         if panel?.isVisible == true { return }
         state.bubbleVisible = true
+        state.focusPromptOnPresentation = focusInput
         dock?.orderOut(nil)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { state.lastPID = app.processIdentifier }
         if panel == nil {
@@ -260,7 +262,11 @@ final class BubblePanel: NSPanel {
             panel = p
         }
         layoutPanels()
-        panel?.makeKeyAndOrderFront(nil)
+        if focusInput {
+            panel?.makeKeyAndOrderFront(nil)
+        } else {
+            panel?.orderFrontRegardless()
+        }
         state.bubblePresentation += 1
         startOutsideMonitoring()
     }

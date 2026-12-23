@@ -17,6 +17,9 @@ import SlipstreamCore
     @Published var installError = ""
     @Published var phase = "idle"
     @Published var bubblePresentation = 0
+    /// True only when the user explicitly opens Slipstream (shortcut, menu or dock)
+    /// or focuses the prompt themselves. Background voice/approval bubbles never take keyboard focus.
+    @Published var focusPromptOnPresentation = false
     @Published var prompt = ""
     @Published var response = ""
     @Published var includeScreen: Bool {

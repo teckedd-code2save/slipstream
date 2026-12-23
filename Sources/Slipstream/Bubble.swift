@@ -144,9 +144,11 @@ struct BubbleView: View {
             .background { GeometryReader { geo in Color.clear.preference(key: BubbleHeightKey.self, value: geo.size.height) } }
             .onPreferenceChange(BubbleHeightKey.self) { height in DispatchQueue.main.async { onHeightChange(height) } }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .onAppear { focused = true }
-            .onChange(of: state.bubblePresentation) { _, _ in focused = true }
-            .onChange(of: state.phase) { _, value in if value == "idle" { focused = true } }
+            .onAppear { focused = state.focusPromptOnPresentation }
+            .onChange(of: state.bubblePresentation) { _, _ in focused = state.focusPromptOnPresentation }
+            .onChange(of: state.focusPromptOnPresentation) { _, value in if value { focused = true } }
+            .onChange(of: state.phase) { _, value in if value == "idle" { focused = state.focusPromptOnPresentation } }
+            .onChange(of: focused) { _, value in if value { state.focusPromptOnPresentation = true } }
             .onChange(of: state.prompt) { _, value in
                 if !value.isEmpty { state.response = ""; state.activeTranscript = "" }
             }
