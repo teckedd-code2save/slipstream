@@ -135,8 +135,10 @@ final class BubblePanel: NSPanel {
                 self.state.lastPID = app.processIdentifier
                 // An app opened by a completed action activates itself right as the
                 // result appears. Keep that feedback visible until the user dismisses it.
+                let ownAction = self.state.consumeExpectedActivation(app)
                 let freshResult = !self.state.response.isEmpty && Date().timeIntervalSince(self.state.lastResponseAt) < 1.5
-                if self.panel?.isVisible == true && !self.state.runningWorkspace && self.state.phase == "idle" && !freshResult {
+                if self.panel?.isVisible == true && !self.state.runningWorkspace && self.state.phase == "idle"
+                    && !freshResult && !ownAction {
                     self.dismissBubble()
                 }
             }

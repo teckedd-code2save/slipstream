@@ -25,6 +25,18 @@ import SlipstreamCore
         didSet { if !response.isEmpty && oldValue != response { lastResponseAt = Date() } }
     }
     private(set) var lastResponseAt = Date.distantPast
+    private var expectedActivationBundleID: String?
+    private var expectedActivationUntil = Date.distantPast
+
+    /// True when a frontmost-app change is the app our own workspace action
+    /// just opened. The result bubble must survive that activation.
+    func consumeExpectedActivation(_ app: NSRunningApplication) -> Bool {
+        guard let bundle = app.bundleIdentifier, bundle == expectedActivationBundleID,
+              Date() < expectedActivationUntil else { return false }
+        expectedActivationBundleID = nil
+        expectedActivationUntil = .distantPast
+        return true
+    }
     @Published var includeScreen: Bool {
         didSet {
             guard oldValue != includeScreen else { return }
@@ -427,6 +439,8 @@ import SlipstreamCore
         activeTranscript = ""
         response = ""
         prompt = ""
+        expectedActivationBundleID = nil
+        expectedActivationUntil = .distantPast
         execution = ExecutionSession(objective: input)
         taskPID = lastPID
         controlAccess = false
@@ -523,6 +537,14 @@ import SlipstreamCore
         }
         runningWorkspace = true
         defer { if generation == token { runningWorkspace = false } }
+        let activating: Set<WorkspaceStep.Kind> = [.open, .focus, .compose, .search, .play, .visit, .inspectSite]
+        if let target = steps.reversed().first(where: { activating.contains($0.kind) }) {
+            expectedActivationBundleID = target.tool.bundleID
+            expectedActivationUntil = Date().addingTimeInterval(15)
+        } else {
+            expectedActivationBundleID = nil
+            expectedActivationUntil = .distantPast
+        }
         let result = try await WorkspaceExecutor.run(steps, inferred: inferred, approved: approved) { [weak self] title in
             self?.routingStatus = title
         }
@@ -717,6 +739,7 @@ import SlipstreamCore
     }
     func cancel() {
         pendingPlayback = nil
+        expectedActivationBundleID = nil; expectedActivationUntil = .distantPast
         generation = UUID(); controlAccess = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
         pending = nil; pendingTarget = nil; phase = "idle"
     }
