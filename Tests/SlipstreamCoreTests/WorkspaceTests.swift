@@ -379,6 +379,39 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    @MainActor func testKnowledgeRequestsAndLiteralAccountSections() async throws {
+        var calls = 0
+        for prompt in ["Write a short Python function to reverse a string.",
+                       "Translate 'good morning' to Twi.",
+                       "Explain in three sentences why the sky is blue."] {
+            let plan = try await RequestMenu(prompt, catalog: catalog).decide(model: "test") { _ in
+                calls += 1
+                return Data(#"{"choice":"command"}"#.utf8)
+            }
+            XCTAssertEqual(plan, .conversation)
+        }
+        XCTAssertEqual(calls, 0, "Pure answer or creative requests never enter action routing")
+
+        let input = "Read my recent orders on Amazon"
+        var responses = [#"{"choice":"command"}"#, #"{"choice":"account"}"#,
+                         #"{"host":"amazon.com","section":"recent-orders"}"#]
+        let plan = try await RequestMenu(input, catalog: catalog).decide(model: "test") { _ in
+            Data(responses.removeFirst().utf8)
+        }
+        guard case .execute(let steps) = plan else { return XCTFail("Expected a bound account lookup") }
+        XCTAssertEqual(steps.first?.kind, .inspectSite)
+        XCTAssertEqual(steps.first?.destination, "amazon.com")
+        XCTAssertEqual(steps.first?.query, "recent orders")
+        XCTAssertTrue(ActionGate.needsReview(steps, request: input))
+
+        responses = [#"{"choice":"command"}"#, #"{"choice":"account"}"#,
+                     #"{"host":"amazon.com","section":"my-account"}"#]
+        let rejected = try await RequestMenu(input, catalog: catalog).decide(model: "test") { _ in
+            Data(responses.removeFirst().utf8)
+        }
+        XCTAssertEqual(rejected, .clarify, "The model cannot invent a section the user never said")
+    }
+
     @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {
         let notes = tool("n", "Notes", [.open, .interact])
         let menu = RequestMenu("I need Notes on screen", catalog: ToolCatalog([notes, browser]))

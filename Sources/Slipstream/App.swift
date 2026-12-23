@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import Carbon.HIToolbox
+import SlipstreamCore
 
 enum SlipstreamBuild {
     static var label: String {
@@ -36,8 +37,7 @@ final class BubblePanel: NSPanel {
             self.showSettings()
         }
     }
-    private var resumeAfterWake = false
-    private var suspended = Set<Notification.Name>()
+    private var wakeRecovery = WakeRecovery()
     var setup: NSWindow?
     var settings: NSWindow?
     private var couldListenBeforeSettings = false
@@ -59,7 +59,7 @@ final class BubblePanel: NSPanel {
         state.canHearDock = { [weak self] in
             guard let self else { return false }
             return self.state.activeListening && self.settings?.isVisible != true &&
-                self.setup?.isVisible != true && self.suspended.isEmpty
+                self.setup?.isVisible != true && !self.wakeRecovery.isSuspended
         }
         state.onShowBubble = { [weak self] in self?.showBubble(focusInput: false) }
         state.onWorkspaceComplete = { [weak self] in self?.dismissBubble() }
@@ -96,30 +96,30 @@ final class BubblePanel: NSPanel {
                 self.statusItem?.button?.toolTip = streaming ? "Slipstream — microphone and window stream active" : enabled ? "Slipstream — microphone session active" : "Slipstream"
             }
         }.store(in:&cancellables)
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        for (name, reason) in [(NSWorkspace.willSleepNotification, WakeRecovery.Reason.system),
+                               (NSWorkspace.screensDidSleepNotification, .display),
+                               (NSWorkspace.sessionDidResignActiveNotification, .session)] {
             let token = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
                     self.guide.finish()
-                    self.suspended.insert(name)
-                    self.resumeAfterWake = self.resumeAfterWake || self.state.activeListening
+                    self.wakeRecovery.sleep(reason, listening: self.state.activeListening)
                     self.state.stopActiveListening()
-                    self.state.cancel()
+                    self.state.clearConversation()
                     self.dismissBubble()
                 }
             }
             sleepObservers.append(token)
         }
-        for (wake, sleep) in [(NSWorkspace.didWakeNotification, NSWorkspace.willSleepNotification),
-                              (NSWorkspace.screensDidWakeNotification, NSWorkspace.screensDidSleepNotification),
-                              (NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.sessionDidResignActiveNotification)] {
+        for (wake, reason) in [(NSWorkspace.didWakeNotification, WakeRecovery.Reason.system),
+                               (NSWorkspace.screensDidWakeNotification, .display),
+                               (NSWorkspace.sessionDidBecomeActiveNotification, .session)] {
             sleepObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: wake, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.suspended.remove(sleep)
-                    guard self.suspended.isEmpty, self.resumeAfterWake else { return }
-                    self.resumeAfterWake = false
-                    self.state.startLaunchListening()
+                    if self.wakeRecovery.wake(reason) {
+                        self.state.startLaunchListening()
+                    }
                 }
             })
         }
@@ -130,7 +130,12 @@ final class BubblePanel: NSPanel {
             Task { @MainActor in
                 guard let self else { return }
                 self.state.lastPID = app.processIdentifier
-                if self.panel?.isVisible == true && !self.state.runningWorkspace { self.dismissBubble() }
+                // An app opened by a completed action activates itself right as the
+                // result appears. Keep that feedback visible until the user dismisses it.
+                let freshResult = !self.state.response.isEmpty && Date().timeIntervalSince(self.state.lastResponseAt) < 1.5
+                if self.panel?.isVisible == true && !self.state.runningWorkspace && self.state.phase == "idle" && !freshResult {
+                    self.dismissBubble()
+                }
             }
         }
         state.$shortcut.removeDuplicates().sink { [weak self] value in
@@ -180,7 +185,13 @@ final class BubblePanel: NSPanel {
         if result != noErr { state.notice = "Shortcut unavailable. Choose another in Settings." }
     }
     @objc func toggleBubble() {
-        if panel?.isVisible == true { dismissBubble() } else { showBubble(focusInput: true) }
+        if panel?.isVisible == true { dismissBubble() } else {
+            resumeFromWakeIfNeeded()
+            showBubble(focusInput: true)
+        }
+    }
+    private func resumeFromWakeIfNeeded() {
+        if wakeRecovery.userResume() { state.startLaunchListening() }
     }
     func dismissBubble() {
         guard panel?.isVisible == true else { return }
@@ -196,7 +207,7 @@ final class BubblePanel: NSPanel {
         updateDock()
     }
     private func updateDock() {
-        guard state.activeListening, state.showListeningDock, !state.bubbleVisible, suspended.isEmpty else {
+        guard state.activeListening, state.showListeningDock, !state.bubbleVisible, !wakeRecovery.isSuspended else {
             dock?.orderOut(nil)
             return
         }
@@ -208,7 +219,10 @@ final class BubblePanel: NSPanel {
             p.hidesOnDeactivate = false
             p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in self?.showBubble(focusInput: true) })
+            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in
+                self?.resumeFromWakeIfNeeded()
+                self?.showBubble(focusInput: true)
+            })
             dock = p
         }
         layoutPanels()
@@ -310,9 +324,10 @@ final class BubblePanel: NSPanel {
         guide.finish()
         guard window === settings else { return }
         state.refreshAccess()
-        if !couldListenBeforeSettings && suspended.isEmpty { state.startLaunchListening() }
+        if !couldListenBeforeSettings && !wakeRecovery.isSuspended { state.startLaunchListening() }
     }
     @objc func toggleListening() {
+        wakeRecovery.cancel()
         if state.activeListening { state.stopActiveListening() }
         else { state.toggleActiveListening() }
     }

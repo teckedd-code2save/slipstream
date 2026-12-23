@@ -8,7 +8,7 @@ final class InputMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var level = 0.0
     private var lastSample = ProcessInfo.processInfo.systemUptime
-    var stalled: Bool { lock.withLock { ProcessInfo.processInfo.systemUptime - lastSample > 4 } }
+    var stalled: Bool { lock.withLock { ProcessInfo.processInfo.systemUptime - lastSample > 2 } }
     func measure(_ buffer: AVAudioPCMBuffer) {
         guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
         var power: Float = 0

@@ -173,3 +173,53 @@ extension CoreTests {
         XCTAssertFalse(visit.enteredSettings)
     }
 }
+
+
+extension CoreTests {
+    func testConversationSelectivityAndWakeRecovery() {
+        XCTAssertTrue(ConversationMemory.isFollowUp("What about Germany?"))
+        XCTAssertTrue(ConversationMemory.isFollowUp("Why?"))
+        XCTAssertFalse(ConversationMemory.isFollowUp("What is the capital of Ghana?"))
+        XCTAssertFalse(ConversationMemory.isFollowUp("Name one planet."))
+        XCTAssertTrue(ConversationMemory.referencesVisibleContext("Summarize this page"))
+        XCTAssertFalse(ConversationMemory.referencesVisibleContext("What is 2 + 2?"))
+        XCTAssertFalse(ConversationMemory.referencesVisibleContext("Write a Python function to reverse a string."))
+
+        var normal = WakeRecovery()
+        XCTAssertFalse(normal.wake(.system), "No resume when listening was off before sleep")
+        normal.sleep(.system, listening: true)
+        normal.sleep(.display, listening: false)
+        XCTAssertTrue(normal.isSuspended)
+        XCTAssertTrue(normal.wake(.display), "A missed system wake must not strand listening")
+        XCTAssertFalse(normal.isSuspended)
+        XCTAssertFalse(normal.awaitingResume)
+
+        var locked = WakeRecovery()
+        locked.sleep(.session, listening: true)
+        locked.sleep(.system, listening: false)
+        XCTAssertFalse(locked.wake(.system), "Stay suspended until the session is active")
+        XCTAssertTrue(locked.wake(.session))
+        XCTAssertFalse(locked.isSuspended)
+
+        var stale = WakeRecovery()
+        stale.sleep(.session, listening: true)
+        XCTAssertTrue(stale.userResume(), "Explicit user interaction clears a missed wake")
+        XCTAssertFalse(stale.isSuspended)
+        XCTAssertFalse(stale.awaitingResume)
+        XCTAssertFalse(stale.userResume(), "Resume only once")
+    }
+}
+
+
+extension CoreTests {
+    func testQuickArithmetic() {
+        XCTAssertEqual(QuickAnswer.arithmetic("What is 17 times 23?"), "17 times 23 is 391.")
+        XCTAssertEqual(QuickAnswer.arithmetic("What is 2 + 2?"), "2 + 2 is 4.")
+        XCTAssertEqual(QuickAnswer.arithmetic("Calculate 2 + 2 * 3"), "2 + 2 * 3 is 8.")
+        XCTAssertEqual(QuickAnswer.arithmetic("What's 10 divided by 4?"), "10 divided by 4 is 2.5.")
+        XCTAssertEqual(QuickAnswer.arithmetic("solve (1 + 2) * 3"), "(1 + 2) * 3 is 9.")
+        XCTAssertNil(QuickAnswer.arithmetic("What is 42?"))
+        XCTAssertNil(QuickAnswer.arithmetic("What is the capital of Ghana?"))
+        XCTAssertNil(QuickAnswer.arithmetic("What is 5 divided by 0?"))
+    }
+}

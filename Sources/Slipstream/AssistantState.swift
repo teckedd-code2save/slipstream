@@ -21,7 +21,10 @@ import SlipstreamCore
     /// or focuses the prompt themselves. Background voice/approval bubbles never take keyboard focus.
     @Published var focusPromptOnPresentation = false
     @Published var prompt = ""
-    @Published var response = ""
+    @Published var response = "" {
+        didSet { if !response.isEmpty && oldValue != response { lastResponseAt = Date() } }
+    }
+    private(set) var lastResponseAt = Date.distantPast
     @Published var includeScreen: Bool {
         didSet {
             guard oldValue != includeScreen else { return }
@@ -356,12 +359,13 @@ import SlipstreamCore
                     } catch {
                         try Task.checkCancellation()
                         guard self.listeningID == id, Access.microphone.granted else { return }
-                        if Date().timeIntervalSince(start) > 30 { retries = 0 }
+                        if Date().timeIntervalSince(start) > 20 { retries = 0 }
                         retries = min(8, retries + 1)
                         if retries == 3 { self.notice = error.localizedDescription }
                         self.inputLevel = 0
                         self.listeningStatus = "Reconnecting microphone"
-                        try await Task.sleep(nanoseconds: UInt64(retries) * 600_000_000)
+                        let delay = min(2.0, 0.25 * pow(2.0, Double(retries - 1)))
+                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     }
                 }
                 if self.listeningID == id && !Task.isCancelled && !Access.microphone.granted {
@@ -431,7 +435,23 @@ import SlipstreamCore
             do {
                 routingStatus = "Understanding your request"
                 let model = profile.model
-                let catalog = try await WorkspaceExecutor.discover()
+                if let quick = QuickAnswer.arithmetic(input) {
+                    if docked {
+                        guard acceptsSpeech, taskPID == lastPID else { execution = nil; return }
+                        onShowBubble?()
+                    }
+                    response = quick
+                    memory.record(question: input, answer: quick)
+                    execution = nil
+                    return
+                }
+                let catalog: ToolCatalog
+                if RequestMenu.isKnowledgeRequest(input) {
+                    // Pure answer or creative tasks never need a desktop inventory.
+                    catalog = ToolCatalog([])
+                } else {
+                    catalog = try await WorkspaceExecutor.discover()
+                }
                 try Task.checkCancellation()
                 guard generation == token else { return }
                 if let followUp, Date() < followUp.until,
@@ -572,26 +592,32 @@ import SlipstreamCore
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
         let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
         let hasAccess = hasControls || (includeScreen && useScreen && Access.screen.granted)
+        let needsVisible = controlAccess || ConversationMemory.referencesVisibleContext(task.objective)
         if controlAccess && !hasControls {
             throw RuntimeError.message(!includeScreen ? "Enable window context for controls." : taskPID == nil ? "Focus the app you want to control." : "macOS hasn’t allowed control of \(NSRunningApplication(processIdentifier: taskPID ?? 0)?.localizedName ?? "this app") for this copy of Slipstream.")
         }
-        if includeScreen && (!hasAccess || taskPID == nil) {
-            ctx = DesktopContext(text: "Window unavailable. Answer without screen data. Do not claim to see the window.", targets: [], image: nil)
-        }
-        if hasAccess, let pid = taskPID {
-            guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
-            let title = hasControls ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
-            if windowFeed != nil && useScreen {
-                await liveScreen.start(pid: pid, title: title, vision: profile.vision)
+        if !needsVisible {
+            // Plain questions skip AX traversals and screenshots, cutting both latency and screen noise.
+            ctx = DesktopContext(text: "", targets: [], image: nil)
+        } else {
+            if includeScreen && (!hasAccess || taskPID == nil) {
+                ctx = DesktopContext(text: "Window unavailable. Answer without screen data. Do not claim to see the window.", targets: [], image: nil)
             }
-            try Task.checkCancellation()
-            guard generation == token else { return }
-            ctx = try await Desktop.collect(pid: pid, withVision: profile.vision, includeScreen: true,
-                                              allowScreen: useScreen, allowAX: useAccessibility,
-                                              liveObservation: liveScreen.observation(pid: pid, title: title))
+            if hasAccess, let pid = taskPID {
+                guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
+                let title = hasControls ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+                if windowFeed != nil && useScreen {
+                    await liveScreen.start(pid: pid, title: title, vision: profile.vision)
+                }
+                try Task.checkCancellation()
+                guard generation == token else { return }
+                ctx = try await Desktop.collect(pid: pid, withVision: profile.vision, includeScreen: true,
+                                                  allowScreen: useScreen, allowAX: useAccessibility,
+                                                  liveObservation: liveScreen.observation(pid: pid, title: title))
+            }
         }
         try Task.checkCancellation()
-        guard generation == token, !hasAccess || taskPID == nil || taskPID == lastPID else {
+        guard generation == token, !hasAccess || !needsVisible || taskPID == nil || taskPID == lastPID else {
             throw RuntimeError.message("The active application changed while reading the window.")
         }
         let visibleContext = controlAccess ? ctx.text : ctx.text.components(separatedBy: "\n").filter { !$0.hasPrefix("Target ") }.joined(separator: "\n")

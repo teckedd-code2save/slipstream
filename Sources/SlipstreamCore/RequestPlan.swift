@@ -84,6 +84,9 @@ public struct RequestMenu: Sendable {
     @MainActor public func decide(model: String, docked: Bool = false, send: ([String: Any]) async throws -> Data) async throws -> RequestPlan {
         try Task.checkCancellation()
         if let instant = InstantCommand.plan(input, catalog: catalog) { return instant }
+        // High-confidence answer/creative tasks never reach action routing,
+        // even if a small model misreads "write" or "translate" as a command.
+        if RequestMenu.isKnowledgeRequest(input) { return .conversation }
 
         func choose(_ prompt: String, from labels: [String], examples: [(String, String)] = [],
                     details: String = "") async throws -> String? {
@@ -98,14 +101,15 @@ public struct RequestMenu: Sendable {
             }
             messages.append(["role": "user", "content": details + input])
             let data = try await send(["model": model, "stream": false, "format": schema, "keep_alive": "15m",
-                "options": ["temperature": 0, "num_predict": 128, "num_ctx": 4096], "messages": messages])
+                "options": ["temperature": 0, "seed": 42, "num_predict": 128, "num_ctx": 4096], "messages": messages])
             try Task.checkCancellation()
             let answer = try JSONDecoder().decode(Choice.self, from: data).choice
             return labels.contains(answer) ? answer : nil
         }
 
         let decision = try await choose("""
-            Classify the sentence. A command requests an action, including web searches and indirect requests.
+            Classify the sentence. A command asks to operate an app, computer or website, or to search, play, order, buy, pay or book something.
+            Requests for information, explanations, math, translations, code, prose, lists, summaries, jokes or advice are conversation, even when worded as "write", "list", "name", "tell" or "translate".
             Requests for instructions on how to do something are questions, even if they name an action and app. A prohibition tells someone NOT to do something.
             Use conversation for anything else.
             """, from: ["command", "question", "prohibition", "conversation"], examples: [
@@ -115,11 +119,25 @@ public struct RequestMenu: Sendable {
                 ("What's new?", "conversation"),
                 ("I want to write a message", "command"),
                 ("Open your mind", "conversation"),
+                ("Open your eyes", "conversation"),
                 ("Search for green tea", "command"),
                 ("How can I close Preview?", "question"),
                 ("Play a jazz mix in my browser", "command"),
                 ("How do I exit an app?", "question"),
-                ("Open your heart", "conversation")
+                ("Open your heart", "conversation"),
+                ("Write a short Python function to reverse a string.", "conversation"),
+                ("Write a short haiku about Accra.", "conversation"),
+                ("Translate 'good morning' to Twi.", "conversation"),
+                ("List five facts about Ghana.", "conversation"),
+                ("Name exactly three fruits, separated by commas.", "conversation"),
+                ("If a train travels 60 km per hour for 2.5 hours, how far does it go?", "conversation"),
+                ("Which is heavier, 1 kg of feathers or 1 kg of steel?", "conversation"),
+                ("What can you do?", "conversation"),
+                ("Search the web for the best jollof rice recipe", "command"),
+                ("Open Calculator", "command"),
+                ("Read my recent orders on Amazon", "command"),
+                ("Send a WhatsApp message to my mum saying I will be late", "command"),
+                ("What's the weather in Accra today?", "question")
             ])
         if docked && decision != "command" && decision != "question" { return .ignore }
         guard decision == "command" else { return .conversation }
@@ -223,13 +241,17 @@ public struct RequestMenu: Sendable {
                 Example: Read my issues on GitHub -> {"host":"github.com","section":"issues"}.
                 """
             let result = try await send(["model": model, "stream": false, "format": schema, "keep_alive": "15m",
-                "options": ["temperature": 0, "num_predict": 96, "num_ctx": 4096],
+                "options": ["temperature": 0, "seed": 42, "num_predict": 96, "num_ctx": 4096],
                 "messages": [["role":"system", "content": instructions], ["role":"user", "content":input]]])
             try Task.checkCancellation()
             let fields = try JSONDecoder().decode([String:String].self, from: result)
+            let inputWords = RequestWords.tokens(input)
+            let sectionWords = RequestWords.tokens(fields["section"] ?? "")
             guard let host = fields["host"]?.lowercased(), WebOrigin.url(host) != nil, namesHost(host),
-                  let section = fields["section"]?.lowercased(), !section.isEmpty,
-                  (" " + RequestWords.tokens(input).joined(separator: " ") + " ").contains(" " + section + " ") else { return .clarify }
+                  !sectionWords.isEmpty, sectionWords.count <= 8,
+                  inputWords.indices.contains(where: { inputWords[$0...].starts(with: sectionWords) })
+            else { return .clarify }
+            let section = sectionWords.joined(separator: " ")
             let step = PlannedStep(kind: .inspectSite, toolID: browser.id, query: section, destination: host)
             return .execute(try catalog.bind([step]))
         case "transaction":
@@ -404,6 +426,21 @@ public struct RequestMenu: Sendable {
             plan.append(PlannedStep(kind: step.kind, toolID: step.tool.id, query: query, destination: step.destination))
         }
         return .execute(try catalog.bind(plan))
+    }
+
+    public static func isKnowledgeRequest(_ input: String) -> Bool {
+        let words = RequestWords.tokens(input)
+        guard let first = words.first else { return false }
+        let direct: Set<String> = ["translate", "explain", "define", "summarize", "summarise", "calculate", "compute"]
+        if direct.contains(first) { return true }
+        if first == "write" || first == "draft" {
+            let outputs: Set<String> = ["function", "code", "program", "script", "haiku", "poem", "story",
+                                        "essay", "joke", "python", "javascript", "swift", "sql", "regex",
+                                        "algorithm", "sentence", "paragraph"]
+            let artifacts: Set<String> = ["email", "mail", "message", "file", "folder", "document", "note", "calendar"]
+            return words.contains(where: outputs.contains) && !words.contains(where: artifacts.contains)
+        }
+        return false
     }
 
     /// A proposed service must be named in the request. Syntactic validity

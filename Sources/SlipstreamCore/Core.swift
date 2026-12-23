@@ -177,6 +177,175 @@ public struct ConversationMemory {
     }
     public var context: String { String(turns.joined(separator: "\n\n").suffix(2400)) }
     public mutating func clear() { turns.removeAll() }
+
+    /// Only follow-up shaped requests see earlier turns. Ordinary fresh
+    /// questions are answered without history so a small model cannot repeat
+    /// an earlier reply.
+    public static func isFollowUp(_ input: String) -> Bool {
+        let tokens = RequestWords.tokens(input)
+        guard let first = tokens.first else { return false }
+        let single: Set<String> = ["why", "how", "really", "and", "also", "elaborate", "continue", "more", "another"]
+        if tokens.count == 1 && single.contains(first) { return true }
+        let references: Set<String> = [
+            "it", "its", "it's", "that", "this", "these", "those", "they", "them", "their",
+            "he", "she", "him", "her", "his", "hers", "same", "again", "instead", "another",
+            "previous", "earlier", "above", "former", "latter"
+        ]
+        if tokens.contains(where: { references.contains($0) }) { return true }
+        let pairs = ["what about", "how about", "tell me more", "go on", "what else", "anything else",
+                     "what happened", "how so", "and then", "what next"]
+        let joined = " " + tokens.joined(separator: " ") + " "
+        return pairs.contains { joined.contains(" " + $0 + " ") }
+    }
+
+    /// Desktop or screen evidence is only worth collecting for requests about
+    /// what is visible, so ordinary questions avoid screenshot and AX latency.
+    public static func referencesVisibleContext(_ input: String) -> Bool {
+        let tokens = Set(RequestWords.tokens(input))
+        let words: Set<String> = [
+            "screen", "window", "page", "tab", "article", "image", "picture", "photo",
+            "screenshot", "visible", "displayed", "shown", "highlighted", "selected",
+            "current", "document", "clipboard", "here", "this", "these", "those", "it"
+        ]
+        if !tokens.isDisjoint(with: words) { return true }
+        let joined = " " + tokens.joined(separator: " ") + " "
+        return ["what does it say", "what is on my", "what's on my", "read this", "summarize this", "summarise this"].contains { joined.contains(" " + $0 + " ") }
+    }
+}
+
+/// Small, deterministic answers that must never depend on model sampling.
+public enum QuickAnswer {
+    public static func arithmetic(_ input: String) -> String? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= 160 else { return nil }
+        while let last = text.last, ".?!".contains(last) { text.removeLast() }
+        let prefixes = ["what is ", "what's ", "whats ", "calculate ", "compute ", "how much is ", "solve ", "evaluate "]
+        var remainder = text
+        for prefix in prefixes where remainder.lowercased().hasPrefix(prefix) {
+            remainder.removeFirst(prefix.count)
+            break
+        }
+        let parts = remainder.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !parts.isEmpty else { return nil }
+        var tokens: [String] = []
+        var index = 0
+        while index < parts.count {
+            let part = parts[index]
+            if part == "divided" && index + 1 < parts.count && parts[index + 1] == "by" {
+                tokens.append("/"); index += 2; continue
+            }
+            if part == "multiplied" && index + 1 < parts.count && parts[index + 1] == "by" {
+                tokens.append("*"); index += 2; continue
+            }
+            switch part {
+            case "times", "x", "×": tokens.append("*")
+            case "plus": tokens.append("+")
+            case "minus": tokens.append("-")
+            case "÷": tokens.append("/")
+            default: tokens.append(part)
+            }
+            index += 1
+        }
+        guard tokens.contains(where: { token in
+                  ["+", "-", "*", "/"].contains(token) || token.contains(where: { "+-*/".contains($0) })
+              }),
+              tokens.allSatisfy({ $0.allSatisfy { "0123456789.+-*/()".contains($0) } }) else { return nil }
+        let compact = tokens.joined()
+        guard let value = evaluate(compact), value.isFinite else { return nil }
+        let number: String
+        if abs(value.rounded() - value) < 0.0000001 && abs(value) < 1e15 {
+            number = String(Int64(value.rounded()))
+        } else {
+            number = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), value)
+                .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
+        }
+        return remainder.trimmingCharacters(in: .whitespacesAndNewlines) + " is " + number + "."
+    }
+
+    private static func evaluate(_ text: String) -> Double? {
+        let chars = Array(text); var position = 0
+        func peek() -> Character? { position < chars.count ? chars[position] : nil }
+        func take() -> Character? { guard position < chars.count else { return nil }; let c = chars[position]; position += 1; return c }
+        func expression() -> Double? {
+            guard var value = term() else { return nil }
+            while let c = peek(), c == "+" || c == "-" {
+                _ = take(); guard let rhs = term() else { return nil }
+                value = c == "+" ? value + rhs : value - rhs
+            }
+            return value
+        }
+        func term() -> Double? {
+            guard var value = factor() else { return nil }
+            while let c = peek(), c == "*" || c == "/" {
+                _ = take(); guard let rhs = factor() else { return nil }
+                if c == "/" { guard rhs != 0 else { return nil }; value /= rhs } else { value *= rhs }
+            }
+            return value
+        }
+        func factor() -> Double? {
+            guard let c = peek() else { return nil }
+            if c == "+" || c == "-" { _ = take(); guard let value = factor() else { return nil }; return c == "-" ? -value : value }
+            if c == "(" {
+                _ = take(); guard let value = expression(), peek() == ")" else { return nil }
+                _ = take(); return value
+            }
+            var digits = ""
+            while let next = peek(), next.isNumber || next == "." { digits.append(take()!) }
+            guard !digits.isEmpty, let value = Double(digits) else { return nil }
+            return value
+        }
+        guard let result = expression(), position == chars.count else { return nil }
+        return result
+    }
+}
+
+/// Sleep/wake bookkeeping for automatic listening. A missed wake notification
+/// or an out-of-order screen/session wake must not strand the microphone off.
+public struct WakeRecovery: Equatable, Sendable {
+    public enum Reason: String, Sendable, Hashable { case system, display, session }
+    private var suspended: Set<Reason> = []
+    private var resumeAfterWake = false
+    public init() {}
+    public var isSuspended: Bool { !suspended.isEmpty }
+    public var awaitingResume: Bool { resumeAfterWake }
+
+    public mutating func sleep(_ reason: Reason, listening: Bool) {
+        suspended.insert(reason)
+        resumeAfterWake = resumeAfterWake || listening
+    }
+
+    /// Returns true when listening should be started again now.
+    public mutating func wake(_ reason: Reason) -> Bool {
+        suspended.remove(reason)
+        switch reason {
+        case .system:
+            // System wake implies the display woke too, even if that notification was missed.
+            suspended.remove(.display)
+        case .display:
+            // Displays do not wake while the machine is asleep; a stale system marker can go.
+            suspended.remove(.system)
+        case .session:
+            // Unlocking proves the system and display are awake.
+            suspended.remove(.system); suspended.remove(.display)
+        }
+        guard resumeAfterWake, suspended.isEmpty else { return false }
+        resumeAfterWake = false
+        return true
+    }
+
+    /// Explicit user interaction ends any stale suspension and asks whether
+    /// automatic listening had been active before sleep.
+    public mutating func userResume() -> Bool {
+        let shouldResume = resumeAfterWake
+        suspended.removeAll()
+        resumeAfterWake = false
+        return shouldResume
+    }
+
+    public mutating func cancel() {
+        suspended.removeAll(); resumeAfterWake = false
+    }
 }
 
 public enum SpeechRevision {
