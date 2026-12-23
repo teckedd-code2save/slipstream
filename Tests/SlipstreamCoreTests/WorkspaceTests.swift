@@ -383,7 +383,9 @@ final class WorkspaceTests: XCTestCase {
         var calls = 0
         for prompt in ["Write a short Python function to reverse a string.",
                        "Translate 'good morning' to Twi.",
-                       "Explain in three sentences why the sky is blue."] {
+                       "Explain in three sentences why the sky is blue.",
+                       "Compose a haiku about Accra.",
+                       "Write a summary of this page."] {
             let plan = try await RequestMenu(prompt, catalog: catalog).decide(model: "test") { _ in
                 calls += 1
                 return Data(#"{"choice":"command"}"#.utf8)
@@ -410,6 +412,20 @@ final class WorkspaceTests: XCTestCase {
             Data(responses.removeFirst().utf8)
         }
         XCTAssertEqual(rejected, .clarify, "The model cannot invent a section the user never said")
+
+        var draftVotes = ["command", "draft", "email"]
+        let ambiguous = try await RequestMenu("Draft a message to my mum", catalog: catalog).decide(model: "test") { _ in
+            Data(#"{"choice":"\#(draftVotes.removeFirst())"}"#.utf8)
+        }
+        XCTAssertEqual(ambiguous, .clarify, "A message without an email cue must not assume Mail")
+
+        draftVotes = ["command", "draft", "email"]
+        let email = try await RequestMenu("Write an email to Sam", catalog: catalog).decide(model: "test") { _ in
+            Data(#"{"choice":"\#(draftVotes.removeFirst())"}"#.utf8)
+        }
+        guard case .execute(let drafts) = email else { return XCTFail("Expected a Mail draft") }
+        XCTAssertEqual(drafts.first?.kind, .compose)
+        XCTAssertEqual(drafts.first?.app, "Mail")
     }
 
     @MainActor func testModelSelectionIsBoundToOfferedLabels() async throws {

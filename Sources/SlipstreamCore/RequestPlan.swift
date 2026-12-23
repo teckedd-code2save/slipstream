@@ -267,12 +267,16 @@ public struct RequestMenu: Sendable {
         case "draft":
             // A default mail handler is common. Confirm the requested medium
             // independently before exposing that capability or opening an app.
-            guard try await choose("Does the user explicitly ask to write or send an email? Use other for unrelated requests and figures of speech.",
+            guard try await choose("Does the user explicitly ask to write or send an email? Use other for unrelated requests, messages or figures of speech.",
                 from: ["email", "other"], examples: [
                     ("Write a report", "other"), ("Draft a mail to Sam", "email"),
                     ("Open your arms", "other"), ("I want to email someone", "email"),
+                    ("Draft a message to my mum", "other"), ("Send a letter to my landlord", "other"),
                     ("Open a document", "other")
                 ]) == "email" else { return .clarify }
+            // A message or letter with no email cue is too ambiguous to open Mail.
+            let emailCues: Set<String> = ["email", "mail", "gmail", "outlook", "thunderbird"]
+            guard RequestWords.tokens(input).contains(where: emailCues.contains) else { return .clarify }
             let named = apps.filter { $0.actions.contains(.compose) }
             let defaults = catalog.tools.filter { $0.defaults.contains(.compose) }
             let candidates = named.isEmpty && apps.isEmpty ? defaults : Array(named)
@@ -433,10 +437,12 @@ public struct RequestMenu: Sendable {
         guard let first = words.first else { return false }
         let direct: Set<String> = ["translate", "explain", "define", "summarize", "summarise", "calculate", "compute"]
         if direct.contains(first) { return true }
-        if first == "write" || first == "draft" {
+        if ["write", "draft", "compose", "create", "make"].contains(first) {
             let outputs: Set<String> = ["function", "code", "program", "script", "haiku", "poem", "story",
                                         "essay", "joke", "python", "javascript", "swift", "sql", "regex",
-                                        "algorithm", "sentence", "paragraph"]
+                                        "algorithm", "sentence", "paragraph", "summary", "translation",
+                                        "explanation", "letter", "outline", "report", "review", "lyrics",
+                                        "song", "caption", "tweet"]
             let artifacts: Set<String> = ["email", "mail", "message", "file", "folder", "document", "note", "calendar"]
             return words.contains(where: outputs.contains) && !words.contains(where: artifacts.contains)
         }
