@@ -35,7 +35,22 @@ jobs:
       - name: Confirm architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Test
-        run: swift test
+        shell: bash
+        run: |
+          set +e
+          log="$(mktemp)"
+          swift test >"$log" 2>&1
+          status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            grep -E 'error:|failed|Test Suite|Compiling|Build complete|Undefined symbols|duplicate symbol|No such module|Cannot find|Ambiguous use' "$log" |
+              while IFS= read -r line; do
+                escaped=$(printf '%s' "$line" | sed -e 's/%/%25/g' -e 's/\r/%0D/g')
+                printf '::error::%s\n' "$escaped"
+              done
+          fi
+          rm -f "$log"
+          exit "$status"
       - name: Package and smoke test
         run: bash scripts/package.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
