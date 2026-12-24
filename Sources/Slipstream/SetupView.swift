@@ -132,7 +132,7 @@ struct SetupView: View {
             }
             Divider().padding(.vertical,6)
             modelRow("cube","Decisions and replies",state.profile.model,String(format:"%.1f GB",state.profile.diskGB))
-            modelRow("waveform","Speech recognition","Whisper Base","148 MB")
+            modelRow("waveform","Speech recognition","Whisper Small","466 MiB")
             Divider()
             modelRow("photo","Vision",state.profile.vision ? "Shared multimodal model" : "Apple Vision OCR","Included")
             Divider()

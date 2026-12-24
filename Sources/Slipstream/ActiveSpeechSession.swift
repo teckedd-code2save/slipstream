@@ -8,19 +8,36 @@ final class InputMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var level = 0.0
     private var lastSample = ProcessInfo.processInfo.systemUptime
+    private var endpoint = SpeechEndpoint()
+    private var endpointEnded = false
     var stalled: Bool { lock.withLock { ProcessInfo.processInfo.systemUptime - lastSample > 2 } }
     func measure(_ buffer: AVAudioPCMBuffer) {
-        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0,
+              buffer.format.sampleRate > 0 else { return }
         var power: Float = 0
         for i in 0..<Int(buffer.frameLength) { power += samples[i] * samples[i] }
         let rms = sqrt(Double(power) / Double(buffer.frameLength))
+        let duration = Double(buffer.frameLength) / buffer.format.sampleRate
         lock.withLock {
             lastSample = ProcessInfo.processInfo.systemUptime
             level = max(level, min(1, log10(1 + rms * 400) / 1.45))
+            if let event = endpoint.sample(rms: rms, duration: duration), event == .speechEnded {
+                endpointEnded = true
+            }
         }
     }
     func read() -> Double {
         lock.withLock { let value = level; level *= 0.55; return value }
+    }
+    func resetSpeechEndpoint() {
+        lock.withLock { endpoint.reset(); endpointEnded = false }
+    }
+    func consumeSpeechEnded() -> Bool {
+        lock.withLock {
+            let ended = endpointEnded
+            endpointEnded = false
+            return ended
+        }
     }
 }
 
@@ -68,6 +85,7 @@ final class InputMeter: @unchecked Sendable {
                     var previous = ""
                     while allowed() && !paused() && !live.final && !live.failed {
                         try Task.checkCancellation()
+                        if meter.consumeSpeechEnded() { break }
                         if live.latest != previous { previous = live.latest; changedAt = Date() }
                         if !previous.isEmpty && Date().timeIntervalSince(changedAt) >= 1.5 { break }
                         if Date().timeIntervalSince(startedAt) >= 45 { break }
@@ -75,16 +93,19 @@ final class InputMeter: @unchecked Sendable {
                     }
                     guard allowed(), !paused() else { live.stop(); continue }
                     live.endInput()
-                    for _ in 0..<20 {
+                    for _ in 0..<40 {
                         if live.final || live.failed || !allowed() || paused() { break }
                         try await Task.sleep(nanoseconds: 100_000_000)
                     }
                     let text = live.latest.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let finished = live.final
                     let failed = live.failed
                     live.stop()
                     try Task.checkCancellation()
-                    if allowed() && !paused() && !failed && !text.isEmpty { utterance(text) }
-                    if failed { useWhisper = true }
+                    // Only a clean final recognition result is an utterance.
+                    // A timeout or error must never become an action.
+                    if allowed() && !paused() && finished && !failed && !text.isEmpty { utterance(text) }
+                    if (failed || !finished) && runtime.whisperReady { useWhisper = true }
                     continue
                 }
                 useWhisper = true
@@ -119,6 +140,7 @@ final class InputMeter: @unchecked Sendable {
         let sink = AudioSink(converter: converter, writer: input.fileHandleForWriting)
         try worker.run(); process = worker
         let meter = self.meter
+        meter.resetSpeechEndpoint()
         node.installTap(onBus: 0, bufferSize: 2048, format: source) { buffer, _ in meter.measure(buffer); sink.accept(buffer) }
         tapped = true
         engine.prepare()

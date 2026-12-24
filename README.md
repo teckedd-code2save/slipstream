@@ -6,7 +6,7 @@
 
 **Your Mac. Your models. Your assistant.**
 
-A native, open-source, local-first AI assistant that understands your voice and your active window and helps you act — with your approval.
+A native, open-source, local-first AI assistant that understands your voice and your active window and helps you act — with your permission and clear intent.
 
 [![Download](https://img.shields.io/badge/Download-macOS%20preview-9a91ed?style=flat-square)](https://slipstream-dun.vercel.app/#downloads)
 [![Build](https://github.com/teckedd-code2save/slipstream/actions/workflows/macos.yml/badge.svg)](https://github.com/teckedd-code2save/slipstream/actions/workflows/macos.yml)
@@ -90,8 +90,8 @@ Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, 
 | `switch to VS Code` | Activate a running editor |
 | `quit Xcode` | Request a normal quit directly |
 | `hide Slack` | Hide a running app |
-| `press "Search"` | Select a live Accessibility target for review |
-| `replace text in "Search" with "hello"` | Review the text replacement |
+| `press "Search"` | Press a named live Accessibility target when permission is granted |
+| `replace text in "Search" with "hello"` | Replace text in a named target when the exact text is explicit |
 | Ask about your front window | Opt-in screen context and local inference |
 
 Direct website commands use the domain you said or typed. The decision model classifies other requests before choosing a browser action. Orders and reservations prompt for details. Slipstream cannot complete purchases. Exact commands such as “Open Chrome”, “Next tab” and “Scroll down” skip model inference. Browser shortcuts require app control and a focused browser. Web searches send the requested terms to Google. Explicit YouTube playback uses a browser. Slipstream prefers a named browser, then the foreground browser, then your default browser. A search handoff does not verify the loaded results. To stream the active window during a voice session, enable **Settings → Voice → Stream window while listening**. The stream follows focus even when the bubble is hidden. Stop listening to end it.
@@ -122,7 +122,7 @@ Your selected profile handles interpretation, planning and replies. Earlier inst
 | Everyday | Qwen2.5-VL 3B | 3.2 GB | 8 GB |
 | Advanced | Qwen2.5-VL 7B | 6 GB | 16 GB |
 
-These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above and defaults to Essential on Intel. All profiles use Whisper Base (148 MB). Model downloads need internet. Inference runs locally.
+These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above and defaults to Essential on Intel. All profiles use Whisper Small (466 MiB). Model downloads need internet. Inference runs locally.
 
 ## Build from source
 

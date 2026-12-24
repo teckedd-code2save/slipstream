@@ -10,30 +10,91 @@ struct ScreenObservation: Sendable {
     let text: String
     let image: Data?
     let capturedAt: Date
+    /// Identifies the captured frame so a queued UI update cannot publish stale OCR.
+    let frameID: UInt64
 }
 
-/// Processes a bounded live frame feed off the UI thread. Only the latest result is kept.
+/// Processes a bounded live frame feed off the UI thread. Only the latest
+/// pending frame is retained, so OCR cannot build an ever-growing backlog.
 private final class ScreenOutput: NSObject, SCStreamOutput {
     private let context = CIContext()
+    private let processingQueue = DispatchQueue(label: "slipstream.perception.ocr", qos: .userInitiated)
+    private let lock = NSLock()
+    private var pendingFrame: (image: CIImage, id: UInt64)?
+    private var nextFrameID: UInt64 = 0
+    private var latestFrameID: UInt64 = 0
+    private var processing = false
+    private var cancelled = false
     private let pid: pid_t
     private let title: String
     private let vision: Bool
     private let deliver: (ScreenObservation) -> Void
+
     init(pid: pid_t, title: String, vision: Bool, deliver: @escaping (ScreenObservation) -> Void) {
         self.pid = pid; self.title = title; self.vision = vision; self.deliver = deliver
     }
+
+    private var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func isCurrent(_ frameID: UInt64) -> Bool {
+        lock.withLock { !cancelled && latestFrameID == frameID }
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, CMSampleBufferIsValid(sampleBuffer), let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard !isCancelled, type == .screen, CMSampleBufferIsValid(sampleBuffer),
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         if let info = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let status = info.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
         let source = CIImage(cvPixelBuffer: buffer)
-        guard let frame = context.createCGImage(source, from: source.extent) else { return }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        guard (try? VNImageRequestHandler(cgImage: frame).perform([request])) != nil else { return }
-        let ocr = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-        let png = vision ? NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]) : nil
-        deliver(ScreenObservation(pid: pid, title: title, text: String(ocr.prefix(6000)), image: png, capturedAt: Date()))
+        let shouldProcess = lock.withLock { () -> Bool in
+            guard !cancelled else { return false }
+            nextFrameID += 1
+            let id = nextFrameID
+            latestFrameID = id
+            pendingFrame = (source, id)
+            guard !processing else { return false }
+            processing = true
+            return true
+        }
+        if shouldProcess {
+            // Keep sample callbacks responsive; OCR runs separately and only
+            // the newest pending frame is retained while it works.
+            processingQueue.async { [self] in processPendingFrames() }
+        }
+    }
+
+    private func processPendingFrames() {
+        while !isCancelled {
+            guard let pending = lock.withLock({ () -> (image: CIImage, id: UInt64)? in
+                guard !cancelled, let frame = pendingFrame else {
+                    processing = false
+                    return nil
+                }
+                pendingFrame = nil
+                return frame
+            }) else { return }
+            let source = pending.image
+            guard let frame = context.createCGImage(source, from: source.extent) else { continue }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .fast
+            guard (try? VNImageRequestHandler(cgImage: frame).perform([request])) != nil else { continue }
+            let ocr = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            // If a newer frame arrived during OCR, discard this result rather
+            // than publishing stale realtime context. The UI delivery path
+            // checks the same sequence again before updating latest.
+            let shouldDeliver = lock.withLock { !cancelled && latestFrameID == pending.id }
+            guard shouldDeliver else { continue }
+            let png = vision ? NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]) : nil
+            deliver(ScreenObservation(pid: pid, title: title, text: String(ocr.prefix(6000)), image: png, capturedAt: Date(), frameID: pending.id))
+        }
+        lock.withLock { processing = false }
+    }
+
+    func cancel() {
+        lock.withLock {
+            cancelled = true
+            pendingFrame = nil
+        }
     }
 }
 
@@ -59,7 +120,7 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             // Ambiguous window identity: never silently stream a different window.
             guard matches.count == 1, let window = matches.first else { return }
             let config = SCStreamConfiguration()
-            let scale = min(1, 1280 / max(1, window.frame.width))
+            let scale = min(1, min(1280 / max(1, window.frame.width), 720 / max(1, window.frame.height)))
             config.width = max(1, Int(window.frame.width * scale))
             config.height = max(1, Int(window.frame.height * scale))
             config.showsCursor = false
@@ -68,7 +129,8 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             config.queueDepth = 3
             let feed = ScreenOutput(pid: pid, title: title, vision: vision) { [weak self] observation in
                 Task { @MainActor in
-                    guard let self, self.token == id else { return }
+                    guard let self, self.token == id,
+                          self.output?.isCurrent(observation.frameID) == true else { return }
                     self.latest = observation
                 }
             }
@@ -86,12 +148,15 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
     }
 
     func observation(pid: pid_t, title: String) -> ScreenObservation? {
-        guard let latest, latest.pid == pid, latest.title == title, Date().timeIntervalSince(latest.capturedAt) <= 2 else { return nil }
+        guard let latest, output?.isCurrent(latest.frameID) == true,
+              latest.pid == pid, latest.title == title,
+              Date().timeIntervalSince(latest.capturedAt) <= 2 else { return nil }
         return latest
     }
 
     func stop() {
         token = UUID()
+        output?.cancel()
         let previous = stream
         stream = nil; output = nil; latest = nil; currentPID = nil; currentTitle = nil
         if let previous { Task { try? await previous.stopCapture() } }

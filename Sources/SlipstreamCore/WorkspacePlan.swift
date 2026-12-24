@@ -135,7 +135,9 @@ public enum ActionGate {
             case .quit, .hide:
                 // Naming an app in a question is insufficient authority to close it.
                 // This restricts unattended execution only. It never selects a tool.
-                let words = RequestWords.tokens(request)
+                var words = RequestWords.tokens(request)
+                if words.first == "please" { words.removeFirst() }
+                if words.last == "please" { words.removeLast() }
                 let name = RequestWords.tokens(step.app)
                 guard let first = words.first, words.count > 1,
                       first == step.kind.rawValue || (step.kind == .quit && first == "close") else { return true }
@@ -178,16 +180,37 @@ public enum ActionGate {
         }
         return review ? .confirm : .allow
     }
-    public static func control(_ proposal: Proposal, label: String, objective: String) -> GateResult {
+    public static func control(_ proposal: Proposal, label: String, objective: String, trusted: Bool = false) -> GateResult {
         guard proposal.action != .answer else { return .allow }
         let name = label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if Phrases.contains(name, ["password","passcode","one time code","security code","private key","unlock","erase","purchase","pay now","transfer funds"]) {
+        if Phrases.contains(name, ["password","passcode","one time code","security code","private key","unlock","erase","delete","remove","purchase","pay now","transfer funds","send","submit","order","buy","quit","close"]) {
             return .block("This control requires manual interaction.")
         }
         let direct = objective.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
         if proposal.action == .press, ["back","forward","next tab","previous tab","zoom in","zoom out"].contains(name),
            ["click " + name,"press " + name,"go " + name].contains(direct) { return .allow }
+        // Once control permission is granted, an explicit command that names
+        // the actual control is authorization for a low-risk action. Do not
+        // add a second approval prompt to every routine command.
+        if trusted && explicitlyNamesControl(proposal, label: label, objective: objective) { return .allow }
         return .confirm
+    }
+
+    private static func explicitlyNamesControl(_ proposal: Proposal, label: String, objective: String) -> Bool {
+        guard !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              Phrases.contains(objective, [label]) else { return false }
+        if proposal.action == .press {
+            return ["click", "press", "tap", "select"].contains {
+                Phrases.contains(objective, [$0])
+            }
+        }
+        guard proposal.action == .setText,
+              ["replace", "set", "type", "enter", "fill"].contains(where: { Phrases.contains(objective, [$0]) }),
+              let range = objective.range(of: proposal.text, options: .caseInsensitive) else { return false }
+        // The model may not substitute different text for an explicit request.
+        let before = objective[..<range.lowerBound].last
+        let after = objective[range.upperBound...].first
+        return before?.isLetter != true && after?.isLetter != true
     }
 }
 

@@ -59,6 +59,13 @@ extension CoreTests {
         XCTAssertTrue(DecisionRequest(objective: "", context: "", image: nil, candidates: [a]).validated(p))
         XCTAssertFalse(DecisionRequest(objective: "", context: "", image: nil, candidates: [a,a]).validated(p))
     }
+    func testContextualDecisionFlagIsExplicit() {
+        let ordinary = DecisionRequest(objective: "request", context: "", image: nil, candidates: [])
+        XCTAssertFalse(ordinary.contextual)
+        let contextual = DecisionRequest(objective: "request", context: "visible", image: nil,
+                                         candidates: [], conversation: "earlier", contextual: true)
+        XCTAssertTrue(contextual.contextual)
+    }
 }
 
 extension CoreTests {
@@ -221,5 +228,34 @@ extension CoreTests {
         XCTAssertNil(QuickAnswer.arithmetic("What is 42?"))
         XCTAssertNil(QuickAnswer.arithmetic("What is the capital of Ghana?"))
         XCTAssertNil(QuickAnswer.arithmetic("What is 5 divided by 0?"))
+    }
+}
+
+extension CoreTests {
+    func testSpeechEndpointRequiresSpeechAndSustainedSilence() {
+        var endpoint = SpeechEndpoint(minimumSpeechDuration: 0.2, minimumSilenceDuration: 0.5)
+        XCTAssertNil(endpoint.sample(rms: 0.0001, duration: 0.1))
+        XCTAssertNil(endpoint.sample(rms: 0.1, duration: 0.1))
+        XCTAssertEqual(endpoint.sample(rms: 0.1, duration: 0.1), .speechStarted)
+        XCTAssertNil(endpoint.sample(rms: 0.0, duration: 0.2))
+        XCTAssertNil(endpoint.sample(rms: 0.1, duration: 0.1))
+        XCTAssertNil(endpoint.sample(rms: 0.0, duration: 0.2))
+        XCTAssertEqual(endpoint.sample(rms: 0.0, duration: 0.3), .speechEnded)
+
+        var shortBurst = SpeechEndpoint(minimumSpeechDuration: 0.2, minimumSilenceDuration: 0.5)
+        XCTAssertNil(shortBurst.sample(rms: 0.1, duration: 0.1))
+        XCTAssertNil(shortBurst.sample(rms: 0.0, duration: 0.5))
+    }
+
+    func testConversationEventMemoryIsBoundedAndClearable() {
+        var memory = ConversationMemory()
+        for index in 0..<10 { memory.recordEvent("Event \(index)") }
+        XCTAssertEqual(memory.recentEvents.count, 6)
+        XCTAssertFalse(memory.recentEvents.contains("Event 0"))
+        XCTAssertTrue(memory.recentEvents.contains("Event 9"))
+        XCTAssertLessThanOrEqual(memory.eventContext.count, 1200)
+        memory.clear()
+        XCTAssertTrue(memory.recentEvents.isEmpty)
+        XCTAssertTrue(memory.eventContext.isEmpty)
     }
 }

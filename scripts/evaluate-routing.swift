@@ -58,8 +58,10 @@ import FoundationNetworking
             ("Open Notes then open Rider", ["open Notes,open JetBrains Rider"])
         ]
         var failures = 0
+        var totalMilliseconds = 0.0
         for (phrase, wanted) in cases {
             let menu = RequestMenu(phrase, catalog: phrase == "Read my notifications on X" ? native : catalog)
+            let started = Date()
             var votes: [String] = []
             let resolved = try? await menu.decide(model: model) { body in
                 var request = URLRequest(url: endpoint, timeoutInterval: 90)
@@ -74,6 +76,8 @@ import FoundationNetworking
                 votes.append(result)
                 return Data(result.utf8)
             }
+            let elapsedMilliseconds = Date().timeIntervalSince(started) * 1000
+            totalMilliseconds += elapsedMilliseconds
             let actual: String
             switch resolved {
             case .execute(let steps):
@@ -100,9 +104,12 @@ import FoundationNetworking
                 }
             }
             if !passed { failures += 1 }
-            print(passed ? "PASS" : "MISS", phrase, "=>", actual, votes.joined().replacingOccurrences(of: "\n", with: ""))
+            print(passed ? "PASS" : "MISS", phrase, "=>", actual,
+                  votes.joined().replacingOccurrences(of: "\n", with: ""),
+                  String(format: "%.0f ms", elapsedMilliseconds))
         }
-        print(model, cases.count - failures, "of", cases.count, "matched")
+        print(model, cases.count - failures, "of", cases.count, "matched",
+              String(format: "avg %.0f ms", totalMilliseconds / Double(cases.count)))
         if failures > 0 { exit(1) }
     }
 }
