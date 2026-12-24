@@ -419,9 +419,12 @@ import SlipstreamCore
         if ["stop", "cancel", "stop task", "cancel action"].contains(lower) { cancel(); response = "Stopped."; return }
         if phase == "approval" {
             guard bubbleVisible || addressed != nil else { return }
-            if lower == "confirm" || lower == "confirm action" { confirm() }
-            else if lower == "cancel" || lower == "cancel action" { cancel() }
-            return
+            if lower == "confirm" || lower == "confirm action" { confirm(); return }
+            else if lower == "cancel" || lower == "cancel action" { cancel(); return }
+            // A new addressed command can replace a pending approval too.
+            // Ambient speech and a separately typed draft leave it untouched.
+            guard addressed != nil, prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            cancel()
         }
         guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else {
             // An explicitly addressed new command can redirect a running task.
