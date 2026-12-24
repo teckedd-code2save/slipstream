@@ -427,11 +427,12 @@ import SlipstreamCore
             guard addressed != nil, prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             cancel()
         }
-        guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else {
+        if phase != "idle" || work != nil || pending != nil || !pendingSteps.isEmpty {
             // An explicitly addressed new command can redirect a running task.
             // Ambient speech and a separately typed draft never interrupt it.
             guard addressed != nil, lower != "confirm", lower != "confirm action",
                   prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            // cancel() resets the state so the new command can proceed below.
             cancel()
         }
         guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else { return }

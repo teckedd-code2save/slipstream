@@ -35,18 +35,7 @@ jobs:
       - name: Confirm architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Test
-        shell: bash
-        run: |
-          set +e
-          log="$(mktemp)"
-          swift test >"$log" 2>&1
-          status=$?
-          cat "$log"
-          if [ "$status" -ne 0 ]; then
-            python3 -c 'import sys; text=open(sys.argv[1], encoding="utf-8", errors="replace").read(); text=text[:40000]+"\n... LOG TRUNCATED ...\n"+text[-80000:] if len(text)>120000 else text; [(print("::error::SWIFT_LOG %d %s" % (offset, text[offset:offset+6000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")))) for offset in range(0, len(text), 6000)]' "$log"
-          fi
-          rm -f "$log"
-          exit "$status"
+        run: swift test
       - name: Package and smoke test
         run: bash scripts/package.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
