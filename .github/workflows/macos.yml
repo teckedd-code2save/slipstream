@@ -43,11 +43,16 @@ jobs:
           status=$?
           cat "$log"
           if [ "$status" -ne 0 ]; then
-            grep -E 'error:|failed|Test Suite|Compiling|Build complete|Undefined symbols|duplicate symbol|No such module|Cannot find|Ambiguous use' "$log" |
-              while IFS= read -r line; do
-                escaped=$(printf '%s' "$line" | sed -e 's/%/%25/g' -e 's/\r/%0D/g')
-                printf '::error::%s\n' "$escaped"
-              done
+            python3 - "$log" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+if len(text) > 120000:
+    text = text[:40000] + "\n... LOG TRUNCATED ...\n" + text[-80000:]
+for offset in range(0, len(text), 6000):
+    chunk = text[offset:offset + 6000]
+    chunk = chunk.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print("::error::SWIFT_LOG %d %s" % (offset, chunk))
+PY
           fi
           rm -f "$log"
           exit "$status"
