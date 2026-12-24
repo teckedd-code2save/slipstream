@@ -59,6 +59,13 @@ extension CoreTests {
         XCTAssertTrue(DecisionRequest(objective: "", context: "", image: nil, candidates: [a]).validated(p))
         XCTAssertFalse(DecisionRequest(objective: "", context: "", image: nil, candidates: [a,a]).validated(p))
     }
+    func testContextualDecisionFlagIsExplicit() {
+        let ordinary = DecisionRequest(objective: "request", context: "", image: nil, candidates: [])
+        XCTAssertFalse(ordinary.contextual)
+        let contextual = DecisionRequest(objective: "request", context: "visible", image: nil,
+                                         candidates: [], conversation: "earlier", contextual: true)
+        XCTAssertTrue(contextual.contextual)
+    }
 }
 
 extension CoreTests {

@@ -104,10 +104,11 @@ struct BubbleView: View {
     }
 
     private var reviewText: String {
-        if !state.pendingSteps.isEmpty { return state.pendingSteps.map(\.summary).joined(separator: "\n") }
-        guard let action = state.pending, let target = state.pendingTarget else { return "" }
-        if action.action == .press { return "Press “\(target.label)”?" }
-        return "Replace text in “\(target.label)”?\n\(action.text)"
+        let prefix = state.contextualRequest ? "Contextual request — review before acting.\n" : ""
+        if !state.pendingSteps.isEmpty { return prefix + state.pendingSteps.map(\.summary).joined(separator: "\n") }
+        guard let action = state.pending, let target = state.pendingTarget else { return prefix }
+        if action.action == .press { return prefix + "Press “\(target.label)”?" }
+        return prefix + "Replace text in “\(target.label)”?\n\(action.text)"
     }
 
     @ViewBuilder private var details: some View {

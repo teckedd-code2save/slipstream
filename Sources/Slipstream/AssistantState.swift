@@ -150,6 +150,7 @@ import SlipstreamCore
     private var windowFeed: Task<Void, Never>?
     private var inferredSteps = false
     private var controlAccess = false
+    private(set) var contextualRequest = false
 
     private func stopWindowFeed() {
         windowFeed?.cancel(); windowFeed = nil; streamingWindow = false
@@ -457,6 +458,7 @@ import SlipstreamCore
         execution = ExecutionSession(objective: input)
         taskPID = lastPID
         controlAccess = false
+        contextualRequest = false
         work = Task {
             defer { finishWork(token) }
             do {
@@ -487,7 +489,34 @@ import SlipstreamCore
                     execution = ExecutionSession(objective: input)
                 }
                 let menu = RequestMenu(input, catalog: catalog)
-                let plan = try await runtime.understand(menu, model: model, docked: docked)
+                var plan = try await runtime.understand(menu, model: model, docked: docked)
+                var contextual = false
+                let needsContext = RequestPlan.needsContextualRouting(plan, request: input)
+                if needsContext, !memory.context.isEmpty {
+                    let shouldSeeWindow: Bool
+                    switch plan {
+                    case .controls, .clarify, .execute(_):
+                        shouldSeeWindow = true
+                    default:
+                        shouldSeeWindow = ConversationMemory.referencesVisibleContext(input)
+                    }
+                    let visibleContext = shouldSeeWindow ? await currentRoutingContext() : ""
+                    let contextualMenu = RequestMenu(input, catalog: catalog,
+                                                     conversation: memory.context, visibleContext: visibleContext)
+                    if let contextualPlan = try? await runtime.understand(contextualMenu, model: model, docked: docked) {
+                        switch contextualPlan {
+                        case .browser(_, _):
+                            // A context-derived browser shortcut is not explicit authority.
+                            break
+                        default:
+                            if contextualPlan != plan {
+                                plan = contextualPlan
+                                contextual = true
+                            }
+                            contextualRequest = contextualPlan != .clarify
+                        }
+                    }
+                }
                 try Task.checkCancellation()
                 guard generation == token else { return }
                 if docked {
@@ -508,7 +537,7 @@ import SlipstreamCore
                     return
                 case .ignore: execution = nil; return
                 case .execute(let steps):
-                    let review = ActionGate.needsReview(steps, request: input)
+                    let review = contextual || ActionGate.needsReview(steps, request: input)
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
                     return
                 case .choosePlayer:
@@ -534,6 +563,19 @@ import SlipstreamCore
             }
         }
     }
+    /// Collect a bounded snapshot only when the first routing pass could not
+    /// resolve the request. Screen text remains evidence, never authority.
+    private func currentRoutingContext() async -> String {
+        guard includeScreen, useScreen, let pid = lastPID, Access.screen.granted else { return "" }
+        do {
+            let context = try await Desktop.collect(pid: pid, withVision: false, includeScreen: true,
+                                                    allowScreen: true, allowAX: useAccessibility)
+            return String(context.text.prefix(4000))
+        } catch {
+            return ""
+        }
+    }
+
     private func runWorkspace(_ steps: [WorkspaceStep], inferred: Bool, approved: Bool, token: UUID) async throws {
         try Task.checkCancellation()
         guard generation == token, let task = execution else { return }
@@ -621,14 +663,20 @@ import SlipstreamCore
         if activeListening { onWorkspaceComplete?() }
     }
     private func finishWork(_ token: UUID) {
-        if generation == token { work = nil; routingStatus = ""; if phase != "approval" { phase = "idle"; if windowFeed == nil { liveScreen.stop() } } }
+        if generation == token {
+            work = nil; routingStatus = ""
+            if phase != "approval" {
+                phase = "idle"; contextualRequest = false
+                if windowFeed == nil { liveScreen.stop() }
+            }
+        }
     }
     private func proposeNext(token: UUID) async throws {
         guard let task = execution else { return }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
         let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
         let hasAccess = hasControls || (includeScreen && useScreen && Access.screen.granted)
-        let needsVisible = controlAccess || ConversationMemory.referencesVisibleContext(task.objective)
+        let needsVisible = controlAccess || contextualRequest || ConversationMemory.referencesVisibleContext(task.objective)
         var currentWindow = ""
         if controlAccess && !hasControls {
             throw RuntimeError.message(!includeScreen ? "Enable window context for controls." : taskPID == nil ? "Focus the app you want to control." : "macOS hasn’t allowed control of \(NSRunningApplication(processIdentifier: taskPID ?? 0)?.localizedName ?? "this app") for this copy of Slipstream.")
@@ -660,7 +708,7 @@ import SlipstreamCore
         }
         let visibleContext = controlAccess ? ctx.text : ctx.text.components(separatedBy: "\n").filter { !$0.hasPrefix("Target ") }.joined(separator: "\n")
         let currentApplication = lastPID.flatMap { NSRunningApplication(processIdentifier: $0) }?.localizedName ?? ""
-        let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess, events: memory.recentEvents, focus: currentApplication, window: currentWindow, phase: phase)
+        let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess, events: memory.recentEvents, focus: currentApplication, window: currentWindow, phase: phase, contextual: contextualRequest)
         let provider: any DecisionProvider = OllamaDecisionProvider(runtime: runtime, model: profile.model)
         let proposed = try await provider.decide(request)
         try Task.checkCancellation(); guard generation == token else { return }
@@ -763,7 +811,7 @@ import SlipstreamCore
         }
         pendingPlayback = nil
         expectedActivationBundleID = nil; expectedActivationUntil = .distantPast
-        generation = UUID(); controlAccess = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
+        generation = UUID(); controlAccess = false; contextualRequest = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
         pending = nil; pendingTarget = nil; phase = "idle"
     }
     func close() { stopActiveListening(); cancel(); memory.clear(); installTask?.cancel(); runtime.stop() }
