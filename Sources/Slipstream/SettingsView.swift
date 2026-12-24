@@ -87,7 +87,7 @@ struct SettingsView: View {
                     }
                     Divider()
                 }
-                LineRow(title:"Whisper Base") { Text(state.whisperReady ? "Installed" : "Not installed").foregroundStyle(.secondary) }
+                LineRow(title:"Whisper Small") { Text(state.whisperReady ? "Installed" : "Not installed").foregroundStyle(.secondary) }
             }
             GlassGroup {
                 Text(state.installStatus.isEmpty ? "Install selected profile" : state.installStatus).font(.headline)

@@ -423,7 +423,14 @@ import SlipstreamCore
             else if lower == "cancel" || lower == "cancel action" { cancel() }
             return
         }
-        guard phase == "idle", work == nil, pending == nil else { return }
+        guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else {
+            // An explicitly addressed new command can redirect a running task.
+            // Ambient speech and a separately typed draft never interrupt it.
+            guard addressed != nil, lower != "confirm", lower != "confirm action",
+                  prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            cancel()
+        }
+        guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else { return }
         // Do not overwrite a separately typed draft.
         guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if !docked { onShowBubble?() }

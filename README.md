@@ -122,7 +122,7 @@ Your selected profile handles interpretation, planning and replies. Earlier inst
 | Everyday | Qwen2.5-VL 3B | 3.2 GB | 8 GB |
 | Advanced | Qwen2.5-VL 7B | 6 GB | 16 GB |
 
-These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above and defaults to Essential on Intel. All profiles use Whisper Base (148 MB). Model downloads need internet. Inference runs locally.
+These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above and defaults to Essential on Intel. All profiles use Whisper Small (466 MiB). Model downloads need internet. Inference runs locally.
 
 ## Build from source
 
