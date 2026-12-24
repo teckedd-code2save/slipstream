@@ -53,6 +53,9 @@ import SlipstreamCore
         didSet {
             if oldValue != lastPID {
                 streamingWindow = false; liveScreen.stop()
+                if let pid = lastPID, let app = NSRunningApplication(processIdentifier: pid) {
+                    memory.recordEvent("Focus: \(app.localizedName ?? "Unknown app")")
+                }
             }
         }
     }
@@ -603,6 +606,7 @@ import SlipstreamCore
             throw RuntimeError.message(result.summary + " The target window did not gain focus. No control was used.")
         }
         response = result.summary; memory.record(question: task.objective, answer: result.summary)
+        memory.recordEvent("Completed: \(result.summary)")
         execution = nil
         if activeListening { onWorkspaceComplete?() }
     }
@@ -615,6 +619,7 @@ import SlipstreamCore
         let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
         let hasAccess = hasControls || (includeScreen && useScreen && Access.screen.granted)
         let needsVisible = controlAccess || ConversationMemory.referencesVisibleContext(task.objective)
+        var currentWindow = ""
         if controlAccess && !hasControls {
             throw RuntimeError.message(!includeScreen ? "Enable window context for controls." : taskPID == nil ? "Focus the app you want to control." : "macOS hasn’t allowed control of \(NSRunningApplication(processIdentifier: taskPID ?? 0)?.localizedName ?? "this app") for this copy of Slipstream.")
         }
@@ -628,6 +633,7 @@ import SlipstreamCore
             if hasAccess, let pid = taskPID {
                 guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
                 let title = hasControls ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+                currentWindow = title
                 if windowFeed != nil && useScreen {
                     await liveScreen.start(pid: pid, title: title, vision: profile.vision)
                 }
@@ -643,7 +649,8 @@ import SlipstreamCore
             throw RuntimeError.message("The active application changed while reading the window.")
         }
         let visibleContext = controlAccess ? ctx.text : ctx.text.components(separatedBy: "\n").filter { !$0.hasPrefix("Target ") }.joined(separator: "\n")
-        let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess)
+        let currentApplication = lastPID.flatMap { NSRunningApplication(processIdentifier: $0) }?.localizedName ?? ""
+        let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess, events: memory.recentEvents, focus: currentApplication, window: currentWindow, phase: phase)
         let provider: any DecisionProvider = OllamaDecisionProvider(runtime: runtime, model: profile.model)
         let proposed = try await provider.decide(request)
         try Task.checkCancellation(); guard generation == token else { return }
@@ -656,11 +663,11 @@ import SlipstreamCore
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
             guard task.canPropose(proposed, label: target.label, scene: ctx.text.components(separatedBy: "\nOCR:").first ?? ctx.text) else { throw RuntimeError.message("Stopped because the same action returned to the same screen.") }
             guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
-            switch ActionGate.control(proposed, label: target.label, objective: task.objective) {
+            switch ActionGate.control(proposed, label: target.label, objective: task.objective, trusted: controlAccess) {
             case .block(let reason): throw RuntimeError.message(reason)
             case .allow:
                 guard ctx.targets.filter({ $0.kind == target.kind && $0.label == target.label }).count == 1 else {
-                    throw RuntimeError.message("More than one matching navigation control is visible.")
+                    throw RuntimeError.message("More than one matching control is visible. Ask again.")
                 }
                 try await executeControl(proposed, target: target, token: token)
                 return
@@ -686,6 +693,7 @@ import SlipstreamCore
     }
     func confirm() {
         guard phase == "approval", work == nil else { return }
+        memory.recordEvent("Approval confirmed")
         if !pendingSteps.isEmpty {
             let steps = pendingSteps, inferred = inferredSteps, token = generation
             pendingSteps = []; phase = "thinking"
@@ -727,6 +735,8 @@ import SlipstreamCore
         }
         try Task.checkCancellation(); guard generation == token else { return }
         execution?.record(p, label: target.label, evidence: evidence, scene: before.text)
+        let outcome = evidence == .verifiedText ? "verified" : evidence == .observedChange ? "window changed" : "unverified"
+        memory.recordEvent("\(p.action.rawValue) on \(target.label): \(outcome)")
         response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
             evidence == .observedChange ? "Pressed \(target.label). Window changed; task outcome not independently verified." :
             "macOS accepted the press on \(target.label), but no change was observed. Stopped."
@@ -738,6 +748,9 @@ import SlipstreamCore
         }
     }
     func cancel() {
+        if phase != "idle" || work != nil || pending != nil || !pendingSteps.isEmpty {
+            memory.recordEvent("Task cancelled")
+        }
         pendingPlayback = nil
         expectedActivationBundleID = nil; expectedActivationUntil = .distantPast
         generation = UUID(); controlAccess = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil

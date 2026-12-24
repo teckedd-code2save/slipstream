@@ -6,7 +6,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Confirm real detected RAM, architecture, disk capacity. Disconnect network during a model download, restart and resume. Verify checksum failure and insufficient disk errors. Install and run the selected model, then disconnect networking and run text/vision.
 - Deny microphone and screen permissions, ensure errors are honest. Grant microphone, start a listening session, speak and pause: partial captions should appear and the utterance should auto-submit without clicking. Verify silent replies, automatic resumption, wake phrase with the bubble hidden, stop from the menu, permission revocation, sleep/lock interruption, and the absence of audio files. Repeat with on-device Apple Speech unavailable and Whisper installed.
 - Open a benign app like TextEdit. Enable screen context and ask what is visible; check OCR/vision against the actual window. Test permission revocation.
-- Use a benign labeled text field or button, review the proposed action and say cancel. Repeat and say confirm. Also test button-based confirmation. Change the target/window before confirming: stale action must fail. Test secure fields do not become targets.
+- Use a benign labeled text field or button. Verify an explicit low-risk command runs without a second prompt, while an ambiguous proposal still requires review. Test cancel and confirm on that ambiguous path. Change the target/window before confirming: stale action must fail. Test secure fields do not become targets.
 - Interrupt a text task, record/transcribe, or stop during install; no late UI response or computer action should occur.
 - Verify model process exits on quit. Check memory and latency under normal use; measure Intel CPU performance independently.
 - Confirm no model request is sent outside loopback, and model downloads are the only intended external requests.
@@ -40,7 +40,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Quit a named browser, then try an ambiguous quit request. Check that ambiguous targets require review and unsaved work gets the normal save dialog.
 - During model inference say “stop”. Verify delayed model responses never execute and a fresh request still works.
 - Check a unique Back button, duplicate Back controls, sensitive fields, model-generated plans, app switching during a pending edit and cancellation from the menu.
-- With window context attached, say “Open Notes, then click New Note”. Switch away before Notes gains focus. Confirm that the second step cannot land in another app. Repeat without changing focus and verify the confirmation.
+- With window context attached, say “Open Notes, then click New Note”. Switch away before Notes gains focus. Confirm that the second step cannot land in another app. Repeat without changing focus and verify the explicit command behavior; an ambiguous action must still require confirmation.
 - Ask “How do I click Send?” while a real Send button is visible. Confirm the request produces only an answer.
 
 - Launch with microphone permission undecided and verify the first request. Relaunch with access granted. Try “Hey Slippy”, pause, then speak a command. Try “Hey Slipstream, open Calendar” in one breath. Turn on the background wake phrase requirement and check that unaddressed speech is ignored. Turn it off, close Settings and repeat with a direct request. Repeat after sleep and wake, with the startup toggle off and with permission denied.

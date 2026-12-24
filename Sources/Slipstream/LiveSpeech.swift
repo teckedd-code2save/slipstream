@@ -23,6 +23,7 @@ import SlipstreamCore
         } else { authorization = SFSpeechRecognizer.authorizationStatus() }
         guard authorization == .authorized, !Task.isCancelled else { return false }
         stop()
+        meter.resetSpeechEndpoint()
         let current = UUID(); token = current
         latest = ""; final = false; failed = false
         let buffer = SFSpeechAudioBufferRecognitionRequest()
@@ -46,7 +47,9 @@ import SlipstreamCore
                 guard let self, self.token == current else { return }
                 if let partial { self.latest = partial; onPartial(partial) }
                 if isFinal { self.final = true }
-                if hasError && !isFinal { self.failed = true }
+                // A final result accompanied by an error is not a valid
+                // utterance. Never submit a partial hypothesis as a command.
+                if hasError { self.failed = true }
             }
         }
         do { engine.prepare(); try engine.start(); return true }

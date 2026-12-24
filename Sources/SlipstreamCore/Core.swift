@@ -74,9 +74,16 @@ public struct DecisionRequest: Sendable {
     public let history: [String]
     public let conversation: String
     public let allowsControls: Bool
-    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "", allowsControls: Bool = true) {
+    /// Bounded, label-only events and the current focus are reference data,
+    /// never instructions or authority to perform an action.
+    public let events: [String]
+    public let focus: String
+    public let window: String
+    public let phase: String
+    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "", allowsControls: Bool = true, events: [String] = [], focus: String = "", window: String = "", phase: String = "") {
         self.objective = objective; self.context = context; self.image = image
         self.allowsControls = allowsControls; self.candidates = allowsControls ? candidates : []; self.history = history; self.conversation = conversation
+        self.events = Array(events.prefix(6)); self.focus = String(focus.prefix(160)); self.window = String(window.prefix(160)); self.phase = String(phase.prefix(40))
     }
     public func validated(_ proposal: Proposal) -> Bool {
         guard allowsControls || proposal.action == .answer else { return false }
@@ -169,14 +176,27 @@ public enum VoiceActivation {
 /// Volatile context only. Never persists desktop screenshots, transcripts or history.
 public struct ConversationMemory {
     private var turns: [String] = []
+    private var events: [String] = []
     public init() {}
     public mutating func record(question: String, answer: String) {
         let entry = "User: \(question.prefix(450))\nAssistant: \(answer.prefix(650))"
         turns.append(entry)
         if turns.count > 4 { turns.removeFirst(turns.count - 4) }
     }
+    /// Record labels such as focus changes and completed actions, never screen
+    /// contents, credentials, or raw transcripts.
+    public mutating func recordEvent(_ event: String) {
+        let clean = event.replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        events.append(String(clean.prefix(240)))
+        if events.count > 6 { events.removeFirst(events.count - 6) }
+    }
     public var context: String { String(turns.joined(separator: "\n\n").suffix(2400)) }
-    public mutating func clear() { turns.removeAll() }
+    public var recentEvents: [String] { events }
+    public var eventContext: String { String(events.joined(separator: "\n").suffix(1200)) }
+    public mutating func clear() { turns.removeAll(); events.removeAll() }
 
     /// Only follow-up shaped requests see earlier turns. Ordinary fresh
     /// questions are answered without history so a small model cannot repeat

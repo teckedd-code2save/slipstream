@@ -39,16 +39,21 @@ void capture() {
         const float rms = std::sqrt(power / n);
         const float threshold = std::max(0.0010f, floor * 2.8f);
         if (rms > threshold) { voiced += n; silence = 0; }
-        else { silence += n; floor += (rms - floor) * 0.08f; }
-        // Adapt to sustained background noise without raising the floor on short words.
-        if (voiced > 16000 && silence == 0) floor += (rms - floor) * 0.008f;
-        if (voiced < 2400 && silence >= 12800) {
+        else {
+            silence += n;
+            // Adapt only before a sustained turn. Raising the floor during a
+            // pause can hide the remainder of an otherwise valid utterance.
+            if (voiced < 2400) floor += (rms - floor) * 0.08f;
+        }
+        if (voiced < 2400 && silence >= 16000) {
             voiced = sent = 0;
             if (pcm.size() > 4800) pcm.erase(pcm.begin(), pcm.end()-4800);
         }
         if (pcm.size() > 24*16000) { pcm.clear(); voiced = silence = sent = 0; continue; }
         if (voiced < 2400) continue;
-        bool final = silence >= 14400;
+        // A slightly longer hangover avoids cutting off commands at natural
+        // pauses while still bounding the time before a final transcription.
+        bool final = silence >= 19200;
         bool extend = !final && pcm.size() >= 16*16000;
         if (!final && !extend && int(pcm.size()) - sent < 11200) continue;
         {
