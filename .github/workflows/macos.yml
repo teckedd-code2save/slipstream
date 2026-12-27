@@ -43,6 +43,7 @@ jobs:
           name: Slipstream-macos-${{ matrix.arch }}
           path: |
             dist/*.dmg
+            dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
   release:
@@ -72,7 +73,9 @@ jobs:
             TAG="preview-${GITHUB_SHA:0:12}"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" *.tar.gz --clobber
             gh release upload "$TAG" *.dmg checksums.sha256 --clobber
           else
-            gh release create "$TAG" *.dmg checksums.sha256 --target "$GITHUB_SHA" --prerelease --title "Slipstream $TAG" --notes "Native macOS development build. Ad-hoc signed, not notarized. Model weights download during setup. Real-device permission and inference validation is still required."
+            gh release create "$TAG" *.tar.gz --target "$GITHUB_SHA" --prerelease --title "Slipstream $TAG" --notes "Native macOS development build. Ad-hoc signed, not notarized. Verified local runtimes and model weights download during setup; installed runtimes and models are reused offline. Real-device permission and inference validation is still required."
+            gh release upload "$TAG" *.dmg checksums.sha256
           fi

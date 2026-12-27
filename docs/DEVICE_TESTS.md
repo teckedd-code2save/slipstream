@@ -3,13 +3,13 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Verify DMG architecture and checksum, install, launch, check icon and menu visibility.
 - Compare three native surfaces to approved reference: glass transparency, S mark, colors, hierarchy, no permanent dashboard. Test light/dark and reduced motion, multiple displays, external keyboard.
 - Verify the default hotkey; change shortcut, test menu fallback. Test launch-at-login and quit.
-- Confirm real detected RAM, architecture, disk capacity. Disconnect network during a model download, restart and resume. Verify checksum failure and insufficient disk errors. Install and run the selected model, then disconnect networking and run text/vision.
+- Confirm real detected RAM, architecture, disk capacity. On a slim DMG, disconnect network during a first-run runtime download, restart and resume; verify size/checksum failure leaves the prior runtime untouched. Install and run the selected model, then disconnect networking and run text/vision. Also disconnect during a model download, restart and resume, and verify checksum failure and insufficient disk errors.
 - Deny microphone and screen permissions, ensure errors are honest. Grant microphone, start a listening session, speak and pause: partial captions should appear and the utterance should auto-submit without clicking. Verify silent replies, automatic resumption, wake phrase with the bubble hidden, stop from the menu, permission revocation, sleep/lock interruption, and the absence of audio files. Repeat with on-device Apple Speech unavailable and Whisper installed.
 - Open a benign app like TextEdit. Enable screen context and ask what is visible; check OCR/vision against the actual window. Test permission revocation.
 - Use a benign labeled text field or button. Verify an explicit low-risk command runs without a second prompt, while an ambiguous proposal still requires review. Test cancel and confirm on that ambiguous path. Change the target/window before confirming: stale action must fail. Test secure fields do not become targets.
 - Interrupt a text task, record/transcribe, or stop during install; no late UI response or computer action should occur.
 - Verify model process exits on quit. Check memory and latency under normal use; measure Intel CPU performance independently.
-- Confirm no model request is sent outside loopback, and model downloads are the only intended external requests.
+- Confirm no model request is sent outside loopback, and only the pinned runtime/model downloads make intended external requests.
 
 ## Window interaction regression (physical Mac)
 - After setup, verify the top-center waveform follows speech. Hide it in Settings → Voice and verify a spoken request still opens the panel after you leave Settings.

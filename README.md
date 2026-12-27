@@ -68,14 +68,14 @@ The planner keeps “play me a Swift tutorial” as the objective when choosing 
 
 1. Choose Apple Silicon or Intel on the [download page](https://slipstream-dun.vercel.app/#downloads). The [release list](https://github.com/teckedd-code2save/slipstream/releases) includes both DMGs and their checksums. Match the revision in the filename to the S menu after launch.
 2. Move Slipstream to Applications and open it. Requires macOS 14 or later.
-3. Choose the recommended local model, download and verify it, then grant only the permissions you want.
+3. Choose the recommended local model. First setup downloads and verifies the Mac-specific local runtimes and model, then you can grant only the permissions you want.
 4. Use **Option + Space**, the menu bar item, or simply speak while listening — no wake word is required.
 
 GitHub previews use ad-hoc signatures. macOS may ask for permissions again after an update. For local testing, reuse a signing identity with the [signing guide](docs/SIGNING.md). Public releases need Developer ID signing and notarization.
 
 ### Updating
 
-Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, eject the disk image, then launch Slipstream from Applications. Starting in 0.2.0, compare the build ID under the S menu with the DMG filename. **Keep `~/Library/Application Support/Slipstream`** — model weights and partial downloads are outside the app bundle. Setup detects existing models and verifies them rather than downloading them again. macOS may request permissions again after updating.
+Choose **Quit Slipstream** from the menu bar. Replace the copy in Applications, eject the disk image, then launch Slipstream from Applications. Starting in 0.2.0, compare the build ID under the S menu with the DMG filename. **Keep `~/Library/Application Support/Slipstream`** — model weights, verified local runtimes and partial downloads are outside the app bundle. Setup detects existing models and verifies them rather than downloading them again. The slim DMG downloads its architecture-specific Ollama and Whisper runtime archives once during setup, checks their byte counts and SHA-256 digests, and reuses them on later launches. Once the runtimes and selected model are installed, inference works offline. Older copies with bundled runtimes continue to use those runtimes. macOS may request permissions again after updating.
 
 ## Example requests and intended outcomes
 
@@ -124,7 +124,7 @@ Your selected profile handles interpretation, planning and replies. Earlier inst
 | Everyday | Qwen2.5-VL 3B | 3.2 GB | 8 GB |
 | Advanced | Qwen2.5-VL 7B | 6 GB | 16 GB |
 
-These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above and defaults to Essential on Intel. All profiles use Whisper Small (466 MiB). Model downloads need internet. Inference runs locally.
+These are estimates. Setup recommends the 7B model only at 24 GB of RAM or above and defaults to Essential on Intel. All profiles use Whisper Small (466 MiB). First setup also downloads the app's local runtime archives; runtime and model downloads need internet. Inference runs locally and installed runtimes and models can be reused offline.
 
 ## Build from source
 
@@ -137,7 +137,7 @@ swift test
 bash scripts/package.sh
 ```
 
-The package script downloads a pinned Ollama archive, builds whisper.cpp from a verified commit and creates a local DMG. Network access is required for packaging and first-run model downloads. `swift test` requires a full Xcode installation because Command Line Tools alone do not include XCTest. GitHub Actions builds and tests separate Intel and Apple Silicon packages and publishes checksum-verified prereleases. See [contributing](CONTRIBUTING.md) for development workflow.
+The package script downloads a pinned Ollama archive, builds whisper.cpp from a verified commit, and creates architecture-specific runtime archives. Local builds remain self-contained by default; set `SLIPSTREAM_BUNDLE_RUNTIMES=0` for a slim local DMG. GitHub Actions and releases default to the slim variant. The DMG and runtime archives are written to `dist/`; slim first-run downloads require publishing those archives to the matching preview release (GitHub Actions does this automatically). Network access is required for packaging and first-run runtime/model downloads. `swift test` requires a full Xcode installation because Command Line Tools alone do not include XCTest. GitHub Actions builds and tests separate Intel and Apple Silicon packages and publishes checksum-verified prereleases. See [contributing](CONTRIBUTING.md) for development workflow.
 
 ## Contributing
 

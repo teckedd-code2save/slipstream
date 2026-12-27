@@ -68,7 +68,8 @@ App control checks for system-wide trust first, then access to the intended proc
 | [PermissionGuide.swift](../Sources/Slipstream/PermissionGuide.swift) | Guide, permission status and return navigation |
 | [AssistantState.swift](../Sources/Slipstream/AssistantState.swift) | Sessions, routing and cancellation |
 | [ActiveSpeechSession.swift](../Sources/Slipstream/ActiveSpeechSession.swift) and [LiveScreen.swift](../Sources/Slipstream/LiveScreen.swift) | Audio and window input |
-| [LocalRuntime.swift](../Sources/Slipstream/LocalRuntime.swift) | Model downloads, Ollama and Whisper |
+| [LocalRuntime.swift](../Sources/Slipstream/LocalRuntime.swift) and [RuntimeInstaller.swift](../Sources/Slipstream/RuntimeInstaller.swift) | Model downloads, verified first-run runtimes, Ollama and Whisper |
+| [RuntimeManifest.swift](../Sources/SlipstreamCore/RuntimeManifest.swift) | Pinned runtime archive URL, size, architecture and SHA-256 validation |
 | [ToolIntent.swift](../Sources/SlipstreamCore/ToolIntent.swift) | Tool catalog, ranking and plan binding |
 | [WorkspacePlan.swift](../Sources/SlipstreamCore/WorkspacePlan.swift) and [Core.swift](../Sources/SlipstreamCore/Core.swift) | Bound actions, safety rules and execution state |
 | [WorkspaceExecutor.swift](../Sources/Slipstream/WorkspaceExecutor.swift) and [Desktop.swift](../Sources/Slipstream/Desktop.swift) | App management, web searches and Accessibility |
@@ -77,7 +78,7 @@ App control checks for system-wide trust first, then access to the intended proc
 
 ## Storage and privacy
 
-Model files and partial downloads reside under `~/Library/Application Support/Slipstream`. Short conversation context and bounded event labels are held in memory only and clearable; no persistent chat history or telemetry is implemented. The local server binds to a private random loopback port, receives a minimal environment and does not inherit shell credentials. The Whisper child also receives a minimal environment. Other local processes can still reach the loopback port; that boundary is unchanged. Screen/audio should not be attached unless the user wants them included. Screen content never grants authority to execute instructions. Do not use this early preview for sensitive or irreversible actions without independent verification.
+Model files, partial downloads and verified runtime installations reside under `~/Library/Application Support/Slipstream`. The slim DMG carries a manifest with one pinned HTTPS archive per runtime and architecture. Setup verifies each archive's exact byte count and SHA-256 before extraction, then atomically publishes a content-addressed directory; an incomplete download never replaces a working runtime. Existing bundled runtimes remain a fallback for older full packages, and installed runtimes and models remain available offline. Short conversation context and bounded event labels are held in memory only and clearable; no persistent chat history or telemetry is implemented. The local server binds to a private random loopback port, receives a minimal environment and does not inherit shell credentials. The Whisper child also receives a minimal environment. Other local processes can still reach the loopback port; that boundary is unchanged. Screen/audio should not be attached unless the user wants them included. Screen content never grants authority to execute instructions. Do not use this early preview for sensitive or irreversible actions without independent verification.
 
 ## Measuring understanding
 
@@ -95,4 +96,4 @@ These measurements cover decision selection. Playback, physical microphone quali
 
 ## Build and device verification
 
-Run `swift test` and `bash scripts/package.sh` on macOS. CI verifies compiled architecture, runtime smoke tests and DMG checksums, but cannot replace [physical device testing](DEVICE_TESTS.md).
+Run `swift test` and `bash scripts/package.sh` on macOS. Local builds remain self-contained by default; use `SLIPSTREAM_BUNDLE_RUNTIMES=0 bash scripts/package.sh` for the slim DMG and separate architecture-specific runtime archives in `dist/`. Publish both kinds of assets to the matching preview release to exercise first-run installation locally. CI verifies compiled architecture, runtime smoke tests, archive layouts and all published checksums, but cannot replace [physical device testing](DEVICE_TESTS.md).

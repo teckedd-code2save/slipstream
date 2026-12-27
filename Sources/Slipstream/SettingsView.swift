@@ -134,7 +134,7 @@ struct SettingsView: View {
                 Divider()
                 LineRow(title:"Screen context") { Text(!state.includeScreen ? "Off" : state.liveWindow && state.useScreen ? "Live during voice sessions" : "Per request").foregroundStyle(.secondary) }
             }
-            Text("Conversation context is held in memory only and can be cleared from the menu bar. No persistent chat history or telemetry. Web searches send the query to Google in your browser. Model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
+            Text("Conversation context is held in memory only and can be cleared from the menu bar. No persistent chat history or telemetry. Web searches send the query to Google in your browser. Runtime and model downloads contact their publishers. Inference is loopback-only. The operating system's microphone, screen and accessibility permissions can be revoked in System Settings.").font(.caption).foregroundStyle(.secondary)
         }
     }
     var about: some View {

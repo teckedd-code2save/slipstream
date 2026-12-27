@@ -72,8 +72,8 @@ struct SetupView: View {
                                         if let progress = state.progress { ProgressView(value:progress).tint(lavender) } else { ProgressView().controlSize(.small) }
                                     } else if !state.installError.isEmpty { Text(state.installError).font(.caption).foregroundStyle(.red).fixedSize(horizontal:false,vertical:true) }
                                     else if state.ready { Label("Existing local models ready",systemImage:"checkmark.circle.fill").foregroundStyle(.green).font(.caption) }
-                                    else if state.installedModels.contains(state.profile.model) { Text("Model already downloaded. Slipstream will reuse it and verify the installation.").font(.caption).foregroundStyle(.secondary) }
-                                    else { Text("Model downloads require internet. Retry resumes partial downloads.").font(.caption).foregroundStyle(.secondary) }
+                                    else if state.installedModels.contains(state.profile.model) { Text("Existing models will be reused. Any missing local runtimes are downloaded and verified first.").font(.caption).foregroundStyle(.secondary) }
+                                    else { Text("Runtime and model downloads require internet. Retry resumes partial downloads.").font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
                                 if state.installing { Button("Pause") { state.installTask?.cancel() } }
