@@ -26,7 +26,7 @@ final class RuntimeManifestTests: XCTestCase {
         XCTAssertEqual(manifest.architecture, "arm64")
     }
 
-    func testDecodesACompleteManifestWithoutDuplicateComponents() throws {
+    func testDecodesACompleteManifestWithoutDuplicateEntries() throws {
         let whisperArchive = "Slipstream-runtime-whisper-test-arm64.tar.gz"
         let whisperURL = "https://github.com/teckedd-code2save/slipstream/releases/download/preview-test/\(whisperArchive)"
         let whisper = try JSONSerialization.data(withJSONObject: [
@@ -48,6 +48,7 @@ final class RuntimeManifestTests: XCTestCase {
             data(url: "https://example.com/example/runtime.tar.gz"),
             data(sha256: "not-a-checksum"),
             data(size: 0),
+            data(architecture: "x86_64"),
             data(architecture: "unknown"),
             data(component: "other")
         ] {

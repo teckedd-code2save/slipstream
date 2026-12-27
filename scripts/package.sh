@@ -58,8 +58,9 @@ fi
 if [[ -z "$RELEASE_TAG" ]]; then RELEASE_TAG="preview-$REVISION"; fi
 REPOSITORY="${GITHUB_REPOSITORY:-teckedd-code2save/slipstream}"
 RUNTIME_BASE="https://github.com/$REPOSITORY/releases/download/$RELEASE_TAG"
-# Pinned official universal archive. CI thins every Mach-O file to the runner
-# architecture before creating the architecture-specific first-run asset.
+# Pinned official universal archive. CI thins compatible Mach-O files to the
+# runner architecture and excludes optional slices for the other CPU before
+# creating the architecture-specific first-run asset.
 OLLAMA_VERSION=v0.40.10
 OLLAMA_SHA=ac4f4d012a6d156718eef9aa8f2c7dd7e1f5c47362faf84d3eed412d805f2e2b
 OLLAMA_OFFICIAL_SIZE=181123017

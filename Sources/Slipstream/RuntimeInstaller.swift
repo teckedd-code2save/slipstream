@@ -174,6 +174,11 @@ import SlipstreamCore
         while process.isRunning {
             try Task.checkCancellation()
             let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > manifest.size {
+                process.terminate()
+                try? manager.removeItem(at: partial)
+                throw RuntimeError.message("\(label) download exceeded the pinned size. Retry for a fresh download.")
+            }
             progress("Downloading \(label)", min(1, Double(size) / Double(manifest.size)))
             try await Task.sleep(nanoseconds: 300_000_000)
         }
