@@ -34,16 +34,12 @@ struct MacHardware {
         return URLSession(configuration: c, delegate: NoRedirect(), delegateQueue: nil)
     }()
     private var host: URL { URL(string: "http://127.0.0.1:\(port)")! }
-    var whisperReady: Bool { FileManager.default.fileExists(atPath: whisper.path) }
+    var whisperReady: Bool {
+        FileManager.default.fileExists(atPath: whisper.path) && (try? executable("slipstream-whisper")) != nil
+    }
     var runtimeRoot: URL { Bundle.main.resourceURL!.appendingPathComponent("Runtime") }
     func executable(_ name: String) throws -> URL {
-        let locations = name == "slipstream-whisper"
-            ? [runtimeRoot.appendingPathComponent("whisper/slipstream-whisper")]
-            : [runtimeRoot.appendingPathComponent(name), runtimeRoot.appendingPathComponent("bin/\(name)")]
-        guard let url = locations.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw RuntimeError.message("Bundled \(name) is missing. Install the GitHub Actions DMG.")
-        }
-        return url
+        try runtimeExecutable(named: name)
     }
     private func request(_ path: String, body: [String: Any]? = nil, method: String = "POST") throws -> URLRequest {
         var r = URLRequest(url: host.appendingPathComponent(path))

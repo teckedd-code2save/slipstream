@@ -273,6 +273,11 @@ import SlipstreamCore
         installTask = Task {
             defer { installing = false; installTask = nil }
             do {
+                // A slim DMG must install its verified runtimes before Ollama
+                // can enumerate models already stored in Application Support.
+                try await runtime.ensureRuntimesInstalled { [weak self] s, p in
+                    self?.installStatus = s; self?.progress = p
+                }
                 let existing = try await runtime.installed()
                 if existing.contains(selected.model) {
                     installStatus = "Using your existing local model"

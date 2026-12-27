@@ -11,7 +11,7 @@ bash scripts/local-signing.sh
 SLIPSTREAM_SIGN_IDENTITY='Slipstream Local Signing' bash scripts/package.sh
 ```
 
-The first command creates or reuses an identity in your login keychain. The second signs the app, runtimes and DMG with it. Keep the private key on your Mac. This does not sign GitHub downloads or provide Apple verification.
+The first command creates or reuses an identity in your login keychain. The second signs the app, staged runtime payloads before they are archived, and the DMG with it. Keep the private key on your Mac. This does not sign GitHub downloads or provide Apple verification.
 
 ## One-time setup
 
@@ -35,7 +35,7 @@ export SLIPSTREAM_NOTARY_PROFILE='slipstream-notary'
 bash scripts/package.sh
 ```
 
-The script signs the bundled runtimes and app with hardened runtime and secure timestamps. It signs the DMG, submits it to Apple, attaches the ticket, checks Gatekeeper and generates the checksum in `dist/`. Only distribute the final DMG after the command succeeds. If Apple rejects the upload, inspect the report with `xcrun notarytool log SUBMISSION_ID --keychain-profile slipstream-notary`.
+The script signs the staged runtimes and app with hardened runtime and secure timestamps. For slim builds with a notary profile, it submits separate ZIP containers for the Ollama and Whisper payloads as well as the DMG to Apple; self-contained local builds are covered by the DMG notarization instead. Bare runtime Mach-O files cannot be stapled, so their tickets are checked online during the network-required first run; installed runtimes work offline afterward. The script signs and staples the DMG, checks Gatekeeper and generates checksums for the DMG and runtime archives in `dist/`. Only distribute the final assets after the command succeeds. If Apple rejects an upload, inspect the report with `xcrun notarytool log SUBMISSION_ID --keychain-profile slipstream-notary`.
 
 Running the script with only the identity signs locally. Use `Developer ID Application: …` for release signing; a local self-signed identity skips secure timestamps and is only for this Mac. Without either variable it builds an ad-hoc preview. Neither mode submits anything to Apple.
 
