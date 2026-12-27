@@ -1,6 +1,5 @@
 #!/bin/bash
 set -euo pipefail
-trap 'status=$?; trap - ERR; echo "::error::package.sh line $LINENO (exit $status): $BASH_COMMAND" >&2; exit "$status"' ERR
 cd "$(dirname "$0")/.."
 ARCH="$(uname -m)"
 if [[ "$ARCH" != arm64 && "$ARCH" != x86_64 ]]; then
