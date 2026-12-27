@@ -79,8 +79,19 @@ fi
 while IFS= read -r -d '' f; do
   if file -b "$f" | grep -q 'Mach-O'; then
     if ! lipo "$f" -verify_arch "$ARCH" >/dev/null 2>&1; then
-      echo "Ollama payload does not contain $ARCH: $f" >&2
-      exit 1
+      case "$f" in
+        "$RUNTIME/ollama"|"$RUNTIME/bin/ollama"|"$RUNTIME/llama-server"|"$RUNTIME/bin/llama-server"|"$RUNTIME/llama-quantize"|"$RUNTIME/bin/llama-quantize")
+          echo "Required Ollama executable does not contain $ARCH: $f" >&2
+          exit 1
+          ;;
+        *)
+          # The universal archive also carries optional payloads for the other
+          # CPU. They are not usable on this runner and must not be published.
+          echo "Excluding incompatible Ollama payload: $f"
+          rm -f "$f"
+          ;;
+      esac
+      continue
     fi
     info="$(lipo -info "$f")"
     if [[ "$info" != *"Non-fat file"* ]]; then
@@ -91,6 +102,10 @@ while IFS= read -r -d '' f; do
     fi
   fi
 done < <(find "$RUNTIME" -type f ! -name '*.slipstream-thin' -print0)
+# Do not leave links to optional payloads excluded for this architecture.
+while IFS= read -r -d '' f; do
+  if [[ ! -e "$f" ]]; then rm -f "$f"; fi
+done < <(find "$RUNTIME" -type l -print0)
 # Check every payload Mach-O, not just the main executable.
 while IFS= read -r -d '' f; do
   if file -b "$f" | grep -q 'Mach-O'; then lipo "$f" -verify_arch "$ARCH" >/dev/null; fi
