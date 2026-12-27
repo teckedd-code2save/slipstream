@@ -44,6 +44,8 @@ jobs:
           status=$?
           set -e
           if [[ $status -ne 0 ]]; then
+            trace="$(tail -40 .runtime/package.log | tr '\r\n' '  ')"
+            printf '::error::PACKAGE_TRACE %s\n' "$trace"
             {
               echo "## Package and smoke test output"
               tail -250 .runtime/package.log
