@@ -4,7 +4,7 @@
 
 # Slipstream
 
-**Your Mac. Your models. Your assistant.**
+**Your computer. Your models. Your assistant.**
 
 A native, open-source, local-first AI assistant that understands your voice and your active window and helps you act — with your permission and clear intent.
 
@@ -30,9 +30,9 @@ Slipstream brings a small, summonable glass assistant to macOS. No permanent das
 - **Live screen context:** opt-in window capture, incremental OCR and optional multimodal reasoning.
 - **App discovery** lets the local planner select installed apps using registered handlers, document formats, app categories and running state.
 - **Execution** checks the proposed actions against the current inventory and verifies live Accessibility targets before acting.
-- **Native macOS:** SwiftUI and AppKit, with builds for Apple Silicon and Intel.
+- **Platform adapters:** the current preview uses SwiftUI and AppKit on macOS, with builds for Apple Silicon and Intel. Shared routing, planning, safety, and execution contracts are platform-neutral.
 
-Slipstream is an **early developer preview**, not a production-validated autonomous computer agent. The design is intentionally small: a floating bubble, guided setup, and settings.
+Slipstream is an **early developer preview**, not a production-validated autonomous computer agent. Its direction is a general local-first desktop computer agent, not only a macOS voice and window assistant. The current design is intentionally small: a floating bubble, guided setup, and settings. Separate native Android and iOS apps with on-device inference remain planned; this preview does not include those apps.
 
 ## Architecture
 
@@ -48,13 +48,15 @@ flowchart TD
     C -->|App tasks| E[Validate actions and targets]
     C -->|Current window| F[Inspect live controls]
     F --> E
-    E -->|Allowed| G[Run through macOS]
+    E -->|Allowed| G[Run through platform adapter]
     E -->|Needs review| H[Ask for approval]
     H -->|Approved| G
     E -->|Blocked| D
     G -->|More UI work| F
     G -->|Done| D
 ```
+
+The shared core now defines `AgentRouting`, `AgentPlanning`, `AgentPlanValidator`, `AgentExecutor`, and `AgentRuntime`. These contracts keep model proposals separate from platform permissions and execution. The current macOS planner and executor remain the preview implementation; connecting them to this seam is tracked in the roadmap.
 
 **“Hey Slippy, play me a Swift tutorial.”**
 

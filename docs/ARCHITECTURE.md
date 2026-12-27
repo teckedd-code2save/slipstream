@@ -12,7 +12,7 @@ flowchart TD
     C -->|App tasks| E[Validate actions and targets]
     C -->|Current window| F[Inspect live controls]
     F --> E
-    E -->|Allowed| G[Run through macOS]
+    E -->|Allowed| G[Run through platform adapter]
     E -->|Needs review| H[Ask for approval]
     H -->|Approved| G
     E -->|Blocked| D
@@ -34,6 +34,12 @@ Speech works directly while the panel is open. The background wake phrase is opt
 | Decision and planning | Exact app and browser commands run through a small Swift grammar adapted from [Freefall](https://github.com/walidboulanouar/freefall/blob/296e5fd65050366608cd101fd8dc8e2739c09315/src/freefall/instant.py). App names resolve against the current inventory. Browser shortcuts require the original foreground browser and permission. For other requests the model first sees the request alone. After a positive task decision, an exact match to one complete action label can run directly. For other requests the model infers a goal before seeing possible handlers. Only compatible actions are exposed. Drafts and transactions get an independent intent check. Orders and bookings prompt for details without running tools. A web search or playback task also selects the topic from the user’s own words. |
 | Validation | Resolve each selection against the same catalog. Reject unavailable or repeated steps, invented search text and sensitive queries. Review consequential edits before execution. |
 | Executor | Recheck the app and relevant handler or running process. Use native macOS APIs. For work inside an app, wait for the intended window and discover its actual Accessibility controls. |
+
+## Platform-neutral agent contracts
+
+The shared core defines `AgentRouting`, `AgentPlanning`, `AgentPlanValidator`, `AgentExecutor`, and `AgentRuntime` in `AgentContract.swift`. Routing can answer or clarify without discovering tools. Planning produces a bounded plan from the current inventory; validation binds actions to tools and visible controls; the runtime requires approval by default before execution. Platform adapters own discovery, permissions, and platform APIs, and declare optional `AgentCapability` values for voice, screen, OCR, and Accessibility. They must resolve fresh targets immediately before acting, and an unverified effect is not treated as proof of completion.
+
+The current preview still uses its existing macOS planner and executor; `AgentRuntime` is the composition seam for connecting them without changing current safety behavior. Voice, screen/OCR, and Accessibility are optional macOS capabilities, not the definition of Slipstream. Windows and Linux desktop adapters can use the same contracts. Separate native Android and iOS apps with on-device inference and voice control remain roadmap items; a PWA or Mac-companion backend is not a substitute. The iPhone model and detailed voice command scope remain to be confirmed.
 
 **Example** — For a draft, the planner can choose the current default handler for `mailto:`. The executor opens a blank draft. App names and installed providers can change without a code change. Registration metadata helps selection. It never grants permission to launch arbitrary links, run scripts or send mail.
 
@@ -58,6 +64,7 @@ App control checks for system-wide trust first, then access to the intended proc
 | Start here | Responsibility |
 | --- | --- |
 | [RequestPlan.swift](../Sources/SlipstreamCore/RequestPlan.swift) | Available actions, structured model request and result validation |
+| [AgentContract.swift](../Sources/SlipstreamCore/AgentContract.swift) | Platform-neutral routing, planning, validation, approval and executor contracts |
 | [PermissionGuide.swift](../Sources/Slipstream/PermissionGuide.swift) | Guide, permission status and return navigation |
 | [AssistantState.swift](../Sources/Slipstream/AssistantState.swift) | Sessions, routing and cancellation |
 | [ActiveSpeechSession.swift](../Sources/Slipstream/ActiveSpeechSession.swift) and [LiveScreen.swift](../Sources/Slipstream/LiveScreen.swift) | Audio and window input |
@@ -66,6 +73,7 @@ App control checks for system-wide trust first, then access to the intended proc
 | [WorkspacePlan.swift](../Sources/SlipstreamCore/WorkspacePlan.swift) and [Core.swift](../Sources/SlipstreamCore/Core.swift) | Bound actions, safety rules and execution state |
 | [WorkspaceExecutor.swift](../Sources/Slipstream/WorkspaceExecutor.swift) and [Desktop.swift](../Sources/Slipstream/Desktop.swift) | App management, web searches and Accessibility |
 | [WorkspaceTests.swift](../Tests/SlipstreamCoreTests/WorkspaceTests.swift) | Routing and safety regression tests |
+| [AgentContractTests.swift](../Tests/SlipstreamCoreTests/AgentContractTests.swift) | Platform contract, snapshot binding and approval regression tests |
 
 ## Storage and privacy
 
