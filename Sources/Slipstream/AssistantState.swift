@@ -41,14 +41,17 @@ import SlipstreamCore
         didSet {
             guard oldValue != includeScreen else { return }
             UserDefaults.standard.set(includeScreen, forKey: "windowContext")
+            stopProactiveVision()
             if !includeScreen {
                 stopWindowFeed()
                 if phase != "idle" { cancel() }
             } else if activeListening { startWindowFeed(id: listeningID) }
+            updateProactiveVision()
         }
     }
     @Published var pending: Proposal?
     @Published var pendingTarget: DesktopTarget?
+    private var pendingContextRevision: ContextRevision?
     @Published var lastPID: pid_t? {
         didSet {
             if oldValue != lastPID {
@@ -56,13 +59,21 @@ import SlipstreamCore
                 if let pid = lastPID, let app = NSRunningApplication(processIdentifier: pid) {
                     memory.recordEvent("Focus: \(app.localizedName ?? "Unknown app")")
                 }
+                updateProactiveVision()
             }
         }
     }
     @Published var appearance: String { didSet { UserDefaults.standard.set(appearance, forKey: "appearance"); applyAppearance() } }
     @Published var shortcut: String { didSet { UserDefaults.standard.set(shortcut, forKey: "shortcut") } }
     @Published var useMicrophone: Bool { didSet { UserDefaults.standard.set(useMicrophone, forKey: "useMicrophone") } }
-    @Published var useScreen: Bool { didSet { UserDefaults.standard.set(useScreen, forKey: "useScreen") } }
+    @Published var useScreen: Bool {
+        didSet {
+            guard oldValue != useScreen else { return }
+            UserDefaults.standard.set(useScreen, forKey: "useScreen")
+            stopProactiveVision()
+            updateProactiveVision()
+        }
+    }
     @Published var useAccessibility: Bool { didSet { UserDefaults.standard.set(useAccessibility, forKey: "useAccessibility") } }
     @Published private(set) var grantedAccess = Set<Access>()
     @Published private(set) var permissionTarget: pid_t?
@@ -117,6 +128,7 @@ import SlipstreamCore
         if hadMic && !grantedAccess.contains(.microphone) && activeListening { stopActiveListening() }
         if activeListening && windowFeed == nil { startWindowFeed(id: listeningID) }
         if !Access.screen.granted && windowFeed != nil { stopWindowFeed() }
+        updateProactiveVision()
     }
 
     private func updateAccess() {
@@ -137,6 +149,12 @@ import SlipstreamCore
     private var taskPID: pid_t?
     private var perception: Task<Void, Never>?
     private let liveScreen = LiveScreen()
+    private let pointerGuide = PointerGuide()
+    private let proactiveScreen = LiveScreen()
+    private var proactiveTask: Task<Void, Never>?
+    private var proactiveRequest = UUID()
+    private var proactiveHash: String?
+    private var proactiveStarting = false
     @Published var liveWindow = UserDefaults.standard.bool(forKey: "liveWindow") {
         didSet {
             UserDefaults.standard.set(liveWindow, forKey: "liveWindow")
@@ -151,13 +169,113 @@ import SlipstreamCore
     private var inferredSteps = false
     private var controlAccess = false
     private(set) var contextualRequest = false
+    private var bookingRequest = false
+    private var gameRequest = false
+    @Published private(set) var bookingDetails: [String] = []
+    @Published private(set) var pendingVisualGame: PendingVisualGameAction?
 
     private func stopWindowFeed() {
         windowFeed?.cancel(); windowFeed = nil; streamingWindow = false
         liveScreen.stop()
     }
+
+    private func stopProactiveVision() {
+        proactiveRequest = UUID()
+        proactiveStarting = false
+        proactiveTask?.cancel()
+        proactiveTask = nil
+        proactiveHash = proactiveScreen.latestHash
+        proactiveScreen.onObservation = nil
+        proactiveScreen.stop()
+    }
+
+    private func updateProactiveVision() {
+        guard includeScreen, useScreen, profile.vision, Access.screen.granted,
+              ready, !installing, !activeListening, phase == "idle", work == nil,
+              windowFeed == nil else {
+            stopProactiveVision()
+            return
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let window = Desktop.focusedWindow(app.processIdentifier) else {
+            stopProactiveVision()
+            return
+        }
+        let pid = app.processIdentifier
+        let title = Desktop.string(window, kAXTitleAttribute)
+        if proactiveScreen.isActive {
+            if proactiveScreen.isCapturing(pid: pid, title: title) { return }
+            stopProactiveVision()
+        }
+        guard !proactiveStarting else { return }
+        proactiveStarting = true
+        proactiveScreen.onObservation = { [weak self] observation in
+            self?.scheduleProactiveVision(observation)
+        }
+        Task { [weak self] in
+            defer { self?.proactiveStarting = false }
+            guard let self, self.proactiveStarting,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+            await self.proactiveScreen.start(pid: pid, title: title, vision: true)
+        }
+    }
+
+    private func scheduleProactiveVision(_ observation: ScreenObservation) {
+        guard includeScreen, useScreen, profile.vision, Access.screen.granted,
+              ready, !installing, !activeListening, phase == "idle", work == nil,
+              pending == nil, prompt.isEmpty, response.isEmpty,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == observation.pid else { return }
+        guard let previousHash = proactiveHash else {
+            proactiveHash = observation.contentHash
+            return
+        }
+        guard observation.contentHash != previousHash else { return }
+        proactiveHash = observation.contentHash
+        let request = UUID()
+        let taskGeneration = generation
+        proactiveRequest = request
+        proactiveTask?.cancel()
+        proactiveTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.proactiveRequest == request { self.proactiveTask = nil }
+            }
+            do {
+                try await Task.sleep(nanoseconds: 1_500_000_000)
+                try Task.checkCancellation()
+                guard self.proactiveRequest == request, self.generation == taskGeneration,
+                      self.phase == "idle", self.work == nil, self.pending == nil,
+                      self.prompt.isEmpty,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == observation.pid,
+                      let current = self.proactiveScreen.currentObservation(pid: observation.pid, title: observation.title),
+                      current.contentHash == observation.contentHash else { return }
+                let context = try await Desktop.collect(pid: current.pid, withVision: true,
+                    includeScreen: true, allowScreen: true, allowAX: self.useAccessibility,
+                    liveObservation: current)
+                guard context.image != nil,
+                      context.revision?.screenFrameID == current.frameID,
+                      context.revision?.screenStreamID == current.streamID else { return }
+                guard let suggestion = try? await self.runtime.understandScreen(model: self.profile.model, context: context),
+                      !suggestion.isEmpty else { return }
+                guard self.proactiveRequest == request, self.generation == taskGeneration,
+                      self.phase == "idle", self.work == nil, self.pending == nil,
+                      self.prompt.isEmpty, self.response.isEmpty, !self.activeListening,
+                      self.windowFeed == nil,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == observation.pid,
+                      let latest = self.proactiveScreen.currentObservation(pid: observation.pid, title: observation.title),
+                      latest.contentHash == observation.contentHash else { return }
+                self.response = suggestion
+                self.onShowBubble?()
+            } catch {
+                // Proactive observations are best-effort and never interrupt a request.
+            }
+        }
+    }
+
     private func startWindowFeed(id: UUID) {
         guard activeListening, liveWindow, includeScreen, useScreen, useMicrophone, Access.microphone.granted, Access.screen.granted else { return }
+        stopProactiveVision()
         windowFeed?.cancel()
         windowFeed = Task { [weak self] in
             while !Task.isCancelled {
@@ -264,6 +382,7 @@ import SlipstreamCore
                 }
             }
         } catch { installError = error.localizedDescription; ready = false }
+        updateProactiveVision()
     }
     func install() {
         guard !installing, work == nil else { return }
@@ -304,6 +423,8 @@ import SlipstreamCore
         guard !installing, work == nil else { return }
         profile = value; UserDefaults.standard.set(value.id, forKey: "profile")
         ready = installedModels.contains(value.model) && whisperReady && UserDefaults.standard.string(forKey: "verifiedProfile") == value.id
+        stopProactiveVision()
+        updateProactiveVision()
     }
     func remove(_ value: ModelProfile) {
         guard !installing, work == nil else { return }
@@ -330,6 +451,7 @@ import SlipstreamCore
         guard phase == "idle", useMicrophone, !installing, work == nil, pending == nil else {
             notice = "Enable the microphone and finish the current task first."; return
         }
+        stopProactiveVision()
         let id = UUID(); listeningID = id
         activeListening = true; activeTranscript = ""; listeningStatus = "Starting microphone"
         listeningTask = Task { [weak self] in
@@ -404,6 +526,7 @@ import SlipstreamCore
         activeSpeech?.stop(); activeSpeech = nil
         inputLevel = 0
         activeListening = false; activeTranscript = ""; listeningStatus = ""
+        updateProactiveVision()
     }
     private func handleUtterance(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -449,8 +572,13 @@ import SlipstreamCore
     }
     func submit(docked: Bool = false) {
         var input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, work == nil, pending == nil, pendingSteps.isEmpty, phase == "idle" else { return }
+        guard !input.isEmpty, work == nil, pending == nil, pendingVisualGame == nil, pendingSteps.isEmpty, phase == "idle" else { return }
         guard ready, !installing else { onShowSetup?(); return }
+        stopProactiveVision()
+        pointerGuide.cancel()
+        bookingRequest = false
+        bookingDetails = []
+        pendingVisualGame = nil
         let followUp = pendingPlayback
         pendingPlayback = nil
         let token = UUID()
@@ -461,7 +589,11 @@ import SlipstreamCore
         prompt = ""
         expectedActivationBundleID = nil
         expectedActivationUntil = .distantPast
-        execution = ExecutionSession(objective: input)
+        gameRequest = RequestPlan.isGameRequest(input)
+        bookingRequest = !gameRequest && RequestPlan.isBookingRequest(input)
+        // Visual game control is bounded so a changing game cannot create an
+        // unbounded click loop. Other workspace tasks retain their existing policy.
+        execution = ExecutionSession(objective: input, maximumSteps: gameRequest ? 12 : .max)
         taskPID = lastPID
         controlAccess = false
         contextualRequest = false
@@ -492,7 +624,8 @@ import SlipstreamCore
                 if let followUp, Date() < followUp.until,
                    let continued = RequestMenu.continuePlayback(followUp.goal, reply: input, catalog: catalog) {
                     input = continued
-                    execution = ExecutionSession(objective: input)
+                    gameRequest = RequestPlan.isGameRequest(input)
+                    execution = ExecutionSession(objective: input, maximumSteps: gameRequest ? 12 : .max)
                 }
                 let menu = RequestMenu(input, catalog: catalog)
                 var plan = try await runtime.understand(menu, model: model, docked: docked)
@@ -552,9 +685,20 @@ import SlipstreamCore
                     execution = nil
                     return
                 case .transaction:
-                    response = "Which service should I use, and what exactly should I request? Nothing has been ordered or paid for."
-                    execution = nil
-                    return
+                    if bookingRequest {
+                        // A spoken reservation is authority to navigate and fill
+                        // in its details. The final booking control still reviews.
+                        controlAccess = true
+                        contextualRequest = true
+                    } else if gameRequest {
+                        // Explicit game routing remains a control request; visual
+                        // capture below still requires screen and app control.
+                        controlAccess = true
+                    } else {
+                        response = "Which service should I use, and what exactly should I request? Nothing has been ordered or paid for."
+                        execution = nil
+                        return
+                    }
                 case .clarify:
                     response = "Which app or website should I use for that?"
                     execution = nil
@@ -673,12 +817,20 @@ import SlipstreamCore
             work = nil; routingStatus = ""
             if phase != "approval" {
                 phase = "idle"; contextualRequest = false
+                if execution == nil { bookingRequest = false; gameRequest = false }
                 if windowFeed == nil { liveScreen.stop() }
             }
         }
     }
     private func proposeNext(token: UUID) async throws {
         guard let task = execution else { return }
+        stopProactiveVision()
+        pendingContextRevision = nil
+        pendingVisualGame = nil
+        if gameRequest {
+            let visual = try await proposeVisualGame(token: token)
+            if visual { return }
+        }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
         let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
         let hasAccess = hasControls || (includeScreen && useScreen && Access.screen.granted)
@@ -714,7 +866,7 @@ import SlipstreamCore
         }
         let visibleContext = controlAccess ? ctx.text : ctx.text.components(separatedBy: "\n").filter { !$0.hasPrefix("Target ") }.joined(separator: "\n")
         let currentApplication = lastPID.flatMap { NSRunningApplication(processIdentifier: $0) }?.localizedName ?? ""
-        let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess, events: memory.recentEvents, focus: currentApplication, window: currentWindow, phase: phase, contextual: contextualRequest)
+        let request = DecisionRequest(objective: task.objective, context: visibleContext, image: ctx.image, candidates: ctx.candidates, history: task.history, conversation: memory.context, allowsControls: controlAccess, events: memory.recentEvents, focus: currentApplication, window: currentWindow, phase: phase, contextual: contextualRequest, contextRevision: ctx.revision)
         let provider: any DecisionProvider = OllamaDecisionProvider(runtime: runtime, model: profile.model)
         let proposed = try await provider.decide(request)
         try Task.checkCancellation(); guard generation == token else { return }
@@ -727,20 +879,180 @@ import SlipstreamCore
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
             guard task.canPropose(proposed, label: target.label, scene: ctx.text.components(separatedBy: "\nOCR:").first ?? ctx.text) else { throw RuntimeError.message("Stopped because the same action returned to the same screen.") }
             guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
-            switch ActionGate.control(proposed, label: target.label, objective: task.objective, trusted: controlAccess) {
+            switch ActionGate.control(proposed, label: target.label, objective: task.objective, trusted: controlAccess, booking: bookingRequest) {
             case .block(let reason): throw RuntimeError.message(reason)
             case .allow:
                 guard ctx.targets.filter({ $0.kind == target.kind && $0.label == target.label }).count == 1 else {
                     throw RuntimeError.message("More than one matching control is visible. Ask again.")
                 }
-                try await executeControl(proposed, target: target, token: token)
+                try await executeControl(proposed, target: target, token: token, contextRevision: ctx.revision)
                 return
             case .confirm: break
             }
+            pendingContextRevision = ctx.revision
             pending = proposed; pendingTarget = target; phase = "approval"; onShowBubble?()
             watchTarget(target, token: token)
+        } else {
+            throw RuntimeError.message("The decision referenced a control that is no longer visible. No action was taken.")
         }
     }
+    /// Use one fresh image and a bounded grid for games whose pixels are not
+    /// exposed as Accessibility controls. Every visual click remains a reviewed
+    /// action; no raw coordinate is accepted from the model.
+    private func proposeVisualGame(token: UUID) async throws -> Bool {
+        guard gameRequest, controlAccess, includeScreen, useScreen, profile.vision,
+              useAccessibility, let pid = taskPID, pid == lastPID,
+              Access.canControl(pid), Access.screen.granted else { return false }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw RuntimeError.message("The active application changed. Ask again.")
+        }
+        guard let task = execution else { return true }
+        let title = Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? ""
+        let capture: VisualGameCapture
+        do {
+            capture = try await VisualGame.capture(pid: pid, title: title)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // A vision profile/screen failure falls back to the existing AX
+            // control path rather than inventing a pixel action.
+            return false
+        }
+        try Task.checkCancellation()
+        guard generation == token else { return true }
+        guard taskPID == pid, lastPID == pid,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw RuntimeError.message("The active application changed while reading the game.")
+        }
+        let regions = VisualGame.regions()
+        let candidates = regions.map { $0.candidate }
+        let proposed = try await runtime.visualGame(model: profile.model, objective: task.objective,
+                                                    image: capture.image, candidates: candidates,
+                                                    history: task.history)
+        try Task.checkCancellation()
+        guard generation == token else { return true }
+        guard taskPID == pid, lastPID == pid,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw RuntimeError.message("The active application changed while considering the game.")
+        }
+        if proposed.action == .answer {
+            response = proposed.text
+            memory.record(question: task.objective, answer: proposed.text)
+            execution = nil
+            return true
+        }
+        guard proposed.action == .press, let id = proposed.target,
+              let region = regions.first(where: { $0.id == id }),
+              task.canPropose(proposed, label: region.label, scene: capture.contentHash) else {
+            throw RuntimeError.message("The game decision was invalid or repeated. No click was made.")
+        }
+        switch ActionGate.control(proposed, label: region.label, objective: task.objective) {
+        case .block(let reason): throw RuntimeError.message(reason)
+        case .allow, .confirm: break
+        }
+        pendingVisualGame = PendingVisualGameAction(capture: capture, region: region, proposal: proposed)
+        routingStatus = "Review game action"
+        phase = "approval"
+        onShowBubble?()
+        return true
+    }
+
+    private func executeVisualGame(_ pending: PendingVisualGameAction, token: UUID) async throws {
+        try Task.checkCancellation()
+        let pid = pending.capture.pid
+        guard generation == token, controlAccess, gameRequest, useAccessibility,
+              execution != nil, taskPID == pid, lastPID == pid,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw RuntimeError.message("The active application changed. Ask again.")
+        }
+        let title = pending.capture.title
+        let fresh = try await VisualGame.capture(pid: pid, title: title)
+        try Task.checkCancellation()
+        guard fresh.sameWindow(as: pending.capture) else {
+            pendingVisualGame = nil
+            if try await proposeVisualGame(token: token) { return }
+            throw RuntimeError.message("The game window changed. Review the request again.")
+        }
+        guard let point = VisualGame.point(for: pending.region, in: fresh) else {
+            throw RuntimeError.message("The game target is outside an active display. No action was taken.")
+        }
+        routingStatus = "Showing game area"
+        let moved = try await pointerGuide.move(to: point, pid: pid) {
+            guard generation == token, taskPID == pid, lastPID == pid,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+            return true
+        }
+        guard moved else { throw RuntimeError.message("Pointer feedback was unavailable. No click was made.") }
+        try Task.checkCancellation()
+        let beforeClick = try await VisualGame.capture(pid: pid, title: title)
+        guard beforeClick.sameWindow(as: fresh) else {
+            throw RuntimeError.message("The game window moved during pointer guidance. No click was made.")
+        }
+        // Animated games need a fresh semantic check rather than an exact image
+        // equality check. Only the already-reviewed region may proceed; a
+        // different region is shown for a new review before any click.
+        guard let task = execution else { return }
+        let regions = VisualGame.regions()
+        let validation = try await runtime.visualGame(model: profile.model, objective: task.objective,
+                                                      image: beforeClick.image,
+                                                      candidates: regions.map { $0.candidate },
+                                                      history: task.history)
+        try Task.checkCancellation()
+        guard generation == token, taskPID == pid, lastPID == pid else { return }
+        if validation.action == .answer {
+            response = validation.text
+            memory.record(question: task.objective, answer: validation.text)
+            execution = nil
+            return
+        }
+        guard validation.action == .press, let id = validation.target,
+              let region = regions.first(where: { $0.id == id }) else {
+            throw RuntimeError.message("The fresh game decision was invalid. No click was made.")
+        }
+        if region.id != pending.region.id {
+            guard task.canPropose(validation, label: region.label, scene: beforeClick.contentHash) else {
+                throw RuntimeError.message("The fresh game action was repeated. No click was made.")
+            }
+            pendingVisualGame = PendingVisualGameAction(capture: beforeClick, region: region, proposal: validation)
+            routingStatus = "Review game action"
+            phase = "approval"
+            onShowBubble?()
+            return
+        }
+        let clicked = try await pointerGuide.click(at: point, pid: pid) {
+            guard generation == token, taskPID == pid, lastPID == pid,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+            return true
+        }
+        guard clicked else { throw RuntimeError.message("The click could not be completed safely.") }
+        var evidence: ActionEvidence = .unverified
+        for attempt in 0..<6 {
+            if attempt > 0 { try await Task.sleep(nanoseconds: 250_000_000) }
+            let after = try await VisualGame.capture(pid: pid, title: title)
+            guard after.sameWindow(as: beforeClick) else {
+                throw RuntimeError.message("The game window changed after the click. The effect is unverified.")
+            }
+            if after.contentHash != beforeClick.contentHash {
+                evidence = .observedChange
+                break
+            }
+        }
+        try Task.checkCancellation()
+        guard generation == token, taskPID == pid, lastPID == pid,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+        execution?.record(pending.proposal, label: pending.region.label,
+                          evidence: evidence, scene: beforeClick.contentHash)
+        memory.recordEvent("Visual game click on \(pending.region.label): \(evidence == .observedChange ? "window changed" : "unverified")")
+        response = evidence == .observedChange ?
+            "Clicked \(pending.region.label). The game window changed; the task outcome is not independently verified." :
+            "macOS sent the click on \(pending.region.label), but no game change was observed. Stopped."
+        if evidence.permitsContinuation && execution?.canContinue == true {
+            try await proposeNext(token: token)
+        } else {
+            execution = nil
+        }
+    }
+
     private func watchTarget(_ target: DesktopTarget, token: UUID) {
         perception?.cancel()
         perception = Task {
@@ -768,24 +1080,94 @@ import SlipstreamCore
             }
             return
         }
+        if let visual = pendingVisualGame {
+            pendingVisualGame = nil
+            phase = "thinking"
+            let token = generation
+            work = Task {
+                defer { finishWork(token) }
+                do { try await executeVisualGame(visual, token: token) }
+                catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+            }
+            return
+        }
         guard let p = pending, let target = pendingTarget, useAccessibility else { return }
+        let contextRevision = pendingContextRevision
         perception?.cancel(); perception = nil
-        pending = nil; pendingTarget = nil; phase = "thinking"
+        pending = nil; pendingTarget = nil; pendingContextRevision = nil; phase = "thinking"
         let token = generation
         work = Task {
             defer { finishWork(token) }
-            do { try await executeControl(p, target: target, token: token) }
+            do { try await executeControl(p, target: target, token: token, contextRevision: contextRevision, requireSameScreenFrame: true) }
             catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
         }
     }
-    private func executeControl(_ p: Proposal, target: DesktopTarget, token: UUID) async throws {
+    private func executeControl(_ p: Proposal, target: DesktopTarget, token: UUID,
+                                contextRevision: ContextRevision? = nil,
+                                requireSameScreenFrame: Bool = false) async throws {
         try Task.checkCancellation()
-        let before = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
+        var liveObservation: ScreenObservation?
+        if let contextRevision, contextRevision.screenFrameID != nil {
+            liveObservation = liveScreen.currentObservation(pid: target.pid,
+                title: Desktop.string(target.window, kAXTitleAttribute))
+        }
+        let before = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true,
+                                               allowScreen: false, allowAX: true,
+                                               liveObservation: liveObservation)
         try Task.checkCancellation()
+        if let contextRevision {
+            guard contextRevision.matches(before.revision, requireSameScreenFrame: requireSameScreenFrame) else {
+                throw RuntimeError.message("The screen context changed. Review the request again.")
+            }
+        }
         guard generation == token, controlAccess, useAccessibility, lastPID == target.pid,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
               before.targets.contains(where: { $0.kind == target.kind && $0.label == target.label && CFEqual($0.element, target.element) && CFEqual($0.window, target.window) }) else {
             throw RuntimeError.message("The active window or control changed. Ask again.")
+        }
+        if let point = Desktop.pointerCenter(for: target) {
+            routingStatus = "Showing “\(target.label)”"
+            let showedPointer = try await pointerGuide.move(to: point, pid: target.pid) {
+                guard generation == token, taskPID == target.pid, lastPID == target.pid,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+                      let window = Desktop.focusedWindow(target.pid), CFEqual(window, target.window),
+                      Desktop.isStillValid(target) else { return false }
+                return true
+            }
+            guard showedPointer else {
+                throw RuntimeError.message("Pointer feedback was unavailable. No action was taken.")
+            }
+            try Task.checkCancellation()
+            guard generation == token, taskPID == target.pid, lastPID == target.pid,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else {
+                throw RuntimeError.message("The active application changed. Ask again.")
+            }
+            // Pointer movement takes time. Re-read the exact AX target and the
+            // current revision before allowing the native action to proceed.
+            var currentObservation: ScreenObservation?
+            if let contextRevision, contextRevision.screenFrameID != nil {
+                currentObservation = liveScreen.currentObservation(pid: target.pid,
+                    title: Desktop.string(target.window, kAXTitleAttribute))
+            }
+            let afterGuide = try await Desktop.collect(pid: target.pid, withVision: false,
+                includeScreen: true, allowScreen: false, allowAX: true,
+                liveObservation: currentObservation)
+            try Task.checkCancellation()
+            guard afterGuide.targets.contains(where: {
+                $0.kind == target.kind && $0.label == target.label &&
+                CFEqual($0.element, target.element) && CFEqual($0.window, target.window)
+            }), Desktop.isStillValid(target) else {
+                throw RuntimeError.message("The control moved during pointer guidance. No action was taken.")
+            }
+            if let contextRevision {
+                guard contextRevision.matches(afterGuide.revision, requireSameScreenFrame: requireSameScreenFrame) else {
+                    throw RuntimeError.message("The screen context changed during pointer guidance. Review again.")
+                }
+            }
+        } else if requireSameScreenFrame || gameRequest {
+            // A confirmed or visual action must not silently skip the visible
+            // pointer step. Ordinary low-risk AX actions remain target-bound.
+            throw RuntimeError.message("The control has no visible bounds. No action was taken.")
         }
         var evidence = try Desktop.execute(target, proposal: p)
         if evidence == .unverified {
@@ -794,11 +1176,23 @@ import SlipstreamCore
                 try await Task.sleep(nanoseconds: 250_000_000)
                 guard generation == token, useAccessibility, lastPID == target.pid else { throw CancellationError() }
                 let after = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true, allowScreen: false, allowAX: true)
-                if after.text != before.text { evidence = .observedChange; break }
+                // Compare both the bounded text and its Accessibility
+                // signature. This catches snapshot changes outside the text
+                // prefix; an unchanged snapshot remains unverified.
+                if after.text != before.text ||
+                    after.revision?.accessibilitySignature != before.revision?.accessibilitySignature {
+                    evidence = .observedChange
+                    break
+                }
             }
         }
         try Task.checkCancellation(); guard generation == token else { return }
         execution?.record(p, label: target.label, evidence: evidence, scene: before.text)
+        if bookingRequest, p.action == .setText, evidence == .verifiedText {
+            let value = p.text.replacingOccurrences(of: "\n", with: " ")
+            let detail = "\(target.label): \(String(value.prefix(240)))"
+            if !bookingDetails.contains(detail), bookingDetails.count < 12 { bookingDetails.append(detail) }
+        }
         let outcome = evidence == .verifiedText ? "verified" : evidence == .observedChange ? "window changed" : "unverified"
         memory.recordEvent("\(p.action.rawValue) on \(target.label): \(outcome)")
         response = evidence == .verifiedText ? "Text inserted and verified in \(target.label)." :
@@ -812,13 +1206,15 @@ import SlipstreamCore
         }
     }
     func cancel() {
+        stopProactiveVision()
+        pointerGuide.cancel()
         if phase != "idle" || work != nil || pending != nil || !pendingSteps.isEmpty {
             memory.recordEvent("Task cancelled")
         }
         pendingPlayback = nil
         expectedActivationBundleID = nil; expectedActivationUntil = .distantPast
-        generation = UUID(); controlAccess = false; contextualRequest = false; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
-        pending = nil; pendingTarget = nil; phase = "idle"
+        generation = UUID(); controlAccess = false; contextualRequest = false; bookingRequest = false; gameRequest = false; bookingDetails = []; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
+        pending = nil; pendingTarget = nil; pendingContextRevision = nil; pendingVisualGame = nil; phase = "idle"
     }
     func close() { stopActiveListening(); cancel(); memory.clear(); installTask?.cancel(); runtime.stop() }
 }

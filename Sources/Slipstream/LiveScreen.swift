@@ -3,6 +3,7 @@ import ScreenCaptureKit
 import CoreMedia
 import CoreImage
 import Vision
+import CryptoKit
 
 struct ScreenObservation: Sendable {
     let pid: pid_t
@@ -10,8 +11,12 @@ struct ScreenObservation: Sendable {
     let text: String
     let image: Data?
     let capturedAt: Date
+    /// Identifies the capture stream; frame numbers restart for each stream.
+    let streamID: UUID
     /// Identifies the captured frame so a queued UI update cannot publish stale OCR.
     let frameID: UInt64
+    /// Identifies the processed image, or OCR when no image was requested.
+    let contentHash: String
 }
 
 /// Processes a bounded live frame feed off the UI thread. Only the latest
@@ -28,10 +33,11 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
     private let pid: pid_t
     private let title: String
     private let vision: Bool
+    private let streamID: UUID
     private let deliver: (ScreenObservation) -> Void
 
-    init(pid: pid_t, title: String, vision: Bool, deliver: @escaping (ScreenObservation) -> Void) {
-        self.pid = pid; self.title = title; self.vision = vision; self.deliver = deliver
+    init(pid: pid_t, title: String, vision: Bool, streamID: UUID, deliver: @escaping (ScreenObservation) -> Void) {
+        self.pid = pid; self.title = title; self.vision = vision; self.streamID = streamID; self.deliver = deliver
     }
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
@@ -63,6 +69,11 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
         }
     }
 
+    private func makeContentHash(_ png: Data?, ocr: String) -> String {
+        let data = png ?? Data(ocr.utf8)
+        return Insecure.SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     private func processPendingFrames() {
         while !isCancelled {
             guard let pending = lock.withLock({ () -> (image: CIImage, id: UInt64)? in
@@ -85,7 +96,8 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             let shouldDeliver = lock.withLock { !cancelled && latestFrameID == pending.id }
             guard shouldDeliver else { continue }
             let png = vision ? NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]) : nil
-            deliver(ScreenObservation(pid: pid, title: title, text: String(ocr.prefix(6000)), image: png, capturedAt: Date(), frameID: pending.id))
+            let contentHash = makeContentHash(png, ocr: ocr)
+            deliver(ScreenObservation(pid: pid, title: title, text: String(ocr.prefix(6000)), image: png, capturedAt: Date(), streamID: streamID, frameID: pending.id, contentHash: contentHash))
         }
         lock.withLock { processing = false }
     }
@@ -104,8 +116,14 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
     private var token = UUID()
     private var currentPID: pid_t?
     private var currentTitle: String?
+    var isActive: Bool { stream != nil }
+    func isCapturing(pid: pid_t, title: String) -> Bool {
+        stream != nil && currentPID == pid && currentTitle == title
+    }
     var isStreaming: Bool { stream != nil && latest != nil }
+    var onObservation: ((ScreenObservation) -> Void)?
     private(set) var latest: ScreenObservation?
+    var latestHash: String? { latest?.contentHash }
 
     func start(pid: pid_t, title: String, vision: Bool) async {
         guard Access.screen.granted else { stop(); return }
@@ -119,22 +137,28 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             let matches = title.isEmpty ? windows : windows.filter { $0.title == title }
             // Ambiguous window identity: never silently stream a different window.
             guard matches.count == 1, let window = matches.first else { return }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let pixelScale = Double(filter.pointPixelScale)
+            let nativeWidth = Double(window.frame.width) * pixelScale
+            let nativeHeight = Double(window.frame.height) * pixelScale
+            guard nativeWidth > 0, nativeHeight > 0, nativeWidth.isFinite, nativeHeight.isFinite else { return }
             let config = SCStreamConfiguration()
-            let scale = min(1, min(1280 / max(1, window.frame.width), 720 / max(1, window.frame.height)))
-            config.width = max(1, Int(window.frame.width * scale))
-            config.height = max(1, Int(window.frame.height * scale))
+            let scale = min(1, min(1280 / nativeWidth, 720 / nativeHeight))
+            config.width = max(1, Int((nativeWidth * scale).rounded()))
+            config.height = max(1, Int((nativeHeight * scale).rounded()))
             config.showsCursor = false
             config.capturesAudio = false
             config.minimumFrameInterval = CMTime(value: 1, timescale: 2)
             config.queueDepth = 3
-            let feed = ScreenOutput(pid: pid, title: title, vision: vision) { [weak self] observation in
+            let feed = ScreenOutput(pid: pid, title: title, vision: vision, streamID: id) { [weak self] observation in
                 Task { @MainActor in
                     guard let self, self.token == id,
                           self.output?.isCurrent(observation.frameID) == true else { return }
                     self.latest = observation
+                    self.onObservation?(observation)
                 }
             }
-            let capture = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: config, delegate: nil)
+            let capture = SCStream(filter: filter, configuration: config, delegate: nil)
             try capture.addStreamOutput(feed, type: .screen, sampleHandlerQueue: DispatchQueue(label: "slipstream.perception.screen", qos: .userInitiated))
             stream = capture; output = feed; currentPID = pid; currentTitle = title
             try await capture.startCapture()
@@ -147,9 +171,17 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
         }
     }
 
-    func observation(pid: pid_t, title: String) -> ScreenObservation? {
+    /// Returns the current stream observation without applying the freshness
+    /// window. Execution uses this to detect a changed frame, not to reuse an
+    /// old OCR result as new context.
+    func currentObservation(pid: pid_t, title: String) -> ScreenObservation? {
         guard let latest, output?.isCurrent(latest.frameID) == true,
-              latest.pid == pid, latest.title == title,
+              latest.pid == pid, latest.title == title else { return nil }
+        return latest
+    }
+
+    func observation(pid: pid_t, title: String) -> ScreenObservation? {
+        guard let latest = currentObservation(pid: pid, title: title),
               Date().timeIntervalSince(latest.capturedAt) <= 2 else { return nil }
         return latest
     }

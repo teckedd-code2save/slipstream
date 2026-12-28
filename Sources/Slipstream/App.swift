@@ -205,7 +205,9 @@ final class BubblePanel: NSPanel {
         state.focusPromptOnPresentation = false
         state.activeTranscript = ""
         state.response = ""
-        if !state.activeListening || state.phase == "approval" {
+        if !state.activeListening || state.phase != "idle" {
+            // Dismissal is also a takeover: Escape or an outside click stops
+            // active work even when the microphone session stays on.
             state.cancel(); state.response = ""; state.prompt = ""
         }
         panel?.orderOut(nil)
@@ -246,6 +248,7 @@ final class BubblePanel: NSPanel {
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             // Let the original click reach its destination untouched.
             MainActor.assumeIsolated {
+                if isSyntheticPointerEvent(event) { return }
                 if let self, let panel = self.panel, panel.isVisible,
                    event.window !== panel, !panel.frame.contains(NSEvent.mouseLocation) {
                     self.dismissBubble()
@@ -253,7 +256,8 @@ final class BubblePanel: NSPanel {
             }
             return event
         }
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            guard !isSyntheticPointerEvent(event) else { return }
             Task { @MainActor in
                 guard let self, let panel = self.panel, panel.isVisible else { return }
                 self.dismissBubble()

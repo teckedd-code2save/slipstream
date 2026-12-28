@@ -12,6 +12,42 @@ public enum RequestPlan: Equatable, Sendable {
     case choosePlayer
     case ignore, conversation, controls, clarify, transaction, execute([WorkspaceStep])
 
+    /// Whether an explicit reservation request may use the booking path. This
+    /// is intentionally narrower than the model's general transaction label:
+    /// purchases and payments keep their existing confirmation behavior.
+    public static func isBookingRequest(_ request: String) -> Bool {
+        let tokens = RequestWords.tokens(request)
+        let terms = [
+            "book", "booking", "reserve", "reservation", "appointment", "appointments",
+            "schedule", "haircut", "salon", "doctor", "dentist", "consultation",
+            "table", "hotel", "tour", "lesson", "class"
+        ]
+        return terms.contains { term in
+            let phrase = RequestWords.tokens(term)
+            return tokens.indices.contains { tokens[$0...].starts(with: phrase) }
+        }
+    }
+
+    /// Identify an explicit interactive-game request for the optional visual
+    /// controller. Media playback and questions about games stay on their
+    /// existing routes; this is only a capability hint, never execution authority.
+    public static func isGameRequest(_ request: String) -> Bool {
+        let tokens = RequestWords.tokens(request)
+        let questions: Set<String> = ["how", "what", "why", "where", "when", "which", "explain", "tell", "can", "could", "would", "should"]
+        guard !request.contains("?"), !tokens.isEmpty, !tokens.contains(where: questions.contains) else { return false }
+        let gameTerms: Set<String> = [
+            "game", "games", "gameplay", "arcade", "2048", "chess", "sudoku",
+            "tetris", "snake", "minesweeper", "solitaire", "pinball"
+        ]
+        guard tokens.contains(where: gameTerms.contains) else { return false }
+        let mediaTerms: Set<String> = ["music", "song", "album", "video", "movie", "youtube"]
+        if tokens.contains(where: mediaTerms.contains), !tokens.contains("game"), !tokens.contains("games"), !tokens.contains("gameplay") {
+            return false
+        }
+        let actions: Set<String> = ["play", "start", "open", "launch", "continue"]
+        return tokens.contains(where: actions.contains)
+    }
+
     /// Context is a fallback for unresolved or already review-worthy plans.
     /// Explicit, low-risk actions keep the original single-pass fast path.
     public static func needsContextualRouting(_ plan: RequestPlan, request: String) -> Bool {
@@ -156,6 +192,7 @@ public struct RequestMenu: Sendable {
                 ("Search for green tea", "command"),
                 ("How can I close Preview?", "question"),
                 ("Play a jazz mix in my browser", "command"),
+                ("Play a game", "command"),
                 ("How do I exit an app?", "question"),
                 ("Open your heart", "conversation"),
                 ("Write a short Python function to reverse a string.", "conversation"),
@@ -222,12 +259,12 @@ public struct RequestMenu: Sendable {
         // handlers. A topic shared by several tools is not evidence of intent.
         var goal = try await choose("""
             Identify the outcome requested, independent of any apps or earlier activity.
-            playback means start watching or listening. search means show information or results.
-            transaction means arrange an order, payment, purchase or reservation.
+            playback means start watching or listening. game means play an interactive game in the current window or a named game app.
+            search means show information or results. transaction means arrange an order, payment, purchase or reservation.
             draft means compose an email only. desktop means use software, create files or launch apps.
             account means read a personal section of a named service. Never use public search for personal account data.
             Use other when none fits. Classify the task, not its subject.
-            """, from: ["playback", "search", "transaction", "draft", "desktop", "account", "other"], examples: [
+            """, from: ["playback", "game", "search", "transaction", "draft", "desktop", "account", "other"], examples: [
                 ("Show me reviews of a new laptop", "search"),
                 ("Buy a new laptop", "transaction"),
                 ("Watch a review of the new laptop", "playback"),
@@ -240,6 +277,7 @@ public struct RequestMenu: Sendable {
                 ("Get a pizza delivered", "transaction"),
                 ("Look up a jazz album", "search"),
                 ("Put on a jazz album", "playback"),
+                ("Play 2048 in the front window", "game"),
                 ("Reserve a table for two", "transaction")
             ])
         if goal == "search" {
@@ -316,6 +354,16 @@ public struct RequestMenu: Sendable {
             guard candidates.count == 1, let tool = candidates.first, tool.actions.contains(.compose)
                 else { return .clarify }
             return .execute(try catalog.bind([PlannedStep(kind: .compose, toolID: tool.id, query: "")]))
+        case "game":
+            // Games may expose ordinary AX controls. Use those when a unique
+            // named app is available; otherwise inspect only the front window.
+            // Canvas-only pixel input remains a separate reviewed capability.
+            let native = apps.filter { $0.actions.contains(.interact) && !$0.actions.contains(.visit) }
+            if native.count == 1, let game = native.first {
+                return .execute(try catalog.bind([PlannedStep(kind: .interact, toolID: game.id, query: "")]))
+            }
+            guard apps.isEmpty else { return .clarify }
+            return .controls
         case "playback":
             // An explicit service is separate from the browser that transports it.
             // Otherwise select a compatible installed player from its declared

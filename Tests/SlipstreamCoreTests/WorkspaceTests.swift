@@ -151,6 +151,15 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    @MainActor func testGameGoalUsesCurrentWindowWithoutInventingAPixelAction() async throws {
+        var votes = ["command", "game"]
+        let plan = try await RequestMenu("Play a game in the front window", catalog: catalog).decide(model: "test") { _ in
+            guard !votes.isEmpty else { throw RuntimeError.message("Unexpected vote") }
+            return try JSONSerialization.data(withJSONObject: ["choice": votes.removeFirst()])
+        }
+        XCTAssertEqual(plan, .controls)
+    }
+
     @MainActor func testSameTopicDifferentGoal() async throws {
         for (goal, kind) in [("playback", WorkspaceStep.Kind.play), ("search", .search)] {
             var votes = ["command", goal] + (goal == "search" ? ["public"] : []) + ["anime."]
@@ -558,5 +567,39 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(RequestMenu.isKnowledgeRequest("Make a song in GarageBand"))
         XCTAssertTrue(RequestMenu.isKnowledgeRequest("Write a report about Accra"))
         XCTAssertTrue(RequestMenu.isKnowledgeRequest("Explain in three sentences why the sky is blue."))
+    }
+
+    func testGameRequestClassificationExcludesPlaybackAndQuestions() {
+        XCTAssertTrue(RequestPlan.isGameRequest("Play a game in the front window"))
+        XCTAssertTrue(RequestPlan.isGameRequest("Play 2048"))
+        XCTAssertTrue(RequestPlan.isGameRequest("Start chess"))
+        XCTAssertFalse(RequestPlan.isGameRequest("Play a jazz mix"))
+        XCTAssertFalse(RequestPlan.isGameRequest("Play a video"))
+        XCTAssertFalse(RequestPlan.isGameRequest("How do I play a game?"))
+        XCTAssertFalse(RequestPlan.isGameRequest("What game should I play?"))
+        XCTAssertFalse(RequestPlan.isGameRequest("Can I play a game?"))
+    }
+
+    func testBookingRequestIsNarrowerThanTransaction() {
+        XCTAssertTrue(RequestPlan.isBookingRequest("Book a haircut for Saturday"))
+        XCTAssertTrue(RequestPlan.isBookingRequest("Make an appointment with Dr Mensah"))
+        XCTAssertTrue(RequestPlan.isBookingRequest("Reserve a table for two"))
+        XCTAssertFalse(RequestPlan.isBookingRequest("Buy a laptop"))
+        XCTAssertFalse(RequestPlan.isBookingRequest("Pay my bill"))
+    }
+
+    func testBookingDetailsAvoidRoutinePromptsButFinalBookingReviews() {
+        let objective = "Book a haircut for Ama Mensah on Saturday at 2 pm"
+        let next = Proposal(action: .press, target: 1, text: "")
+        XCTAssertEqual(ActionGate.control(next, label: "Next", objective: objective, trusted: true, booking: true), .allow)
+
+        let name = Proposal(action: .setText, target: 2, text: "Ama Mensah")
+        XCTAssertEqual(ActionGate.control(name, label: "Name", objective: objective, trusted: true, booking: true), .allow)
+        let invented = Proposal(action: .setText, target: 2, text: "Someone Else")
+        XCTAssertEqual(ActionGate.control(invented, label: "Name", objective: objective, trusted: true, booking: true), .confirm)
+
+        let final = Proposal(action: .press, target: 3, text: "")
+        XCTAssertEqual(ActionGate.control(final, label: "Book appointment", objective: objective, trusted: true, booking: true), .confirm)
+        XCTAssertEqual(ActionGate.control(next, label: "Next", objective: objective, trusted: true, booking: false), .confirm)
     }
 }
