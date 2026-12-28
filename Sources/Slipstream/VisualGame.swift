@@ -114,7 +114,7 @@ enum VisualGame {
               !image.isEmpty else {
             throw RuntimeError.message("The game window could not be captured.")
         }
-        let hash = Insecure.SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
+        let hash = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
         return VisualGameCapture(pid: pid, title: title, windowID: window.windowID, frame: frame,
                                  image: image, contentHash: hash, capturedAt: Date())
     }

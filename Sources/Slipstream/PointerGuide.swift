@@ -32,7 +32,7 @@ func isSyntheticPointerEvent(_ event: NSEvent) -> Bool {
         }
         let id = UUID()
         generation = id
-        let from = CGEvent.mouseLocation
+        guard let from = CGEvent(source: nil)?.location else { return false }
         let distance = hypot(Double(point.x - from.x), Double(point.y - from.y))
         let steps = distance < 4 ? 1 : 6
         let source = CGEventSource(stateID: .privateState)

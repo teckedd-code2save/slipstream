@@ -978,7 +978,7 @@ import SlipstreamCore
         }
         routingStatus = "Showing game area"
         let moved = try await pointerGuide.move(to: point, pid: pid) {
-            guard generation == token, taskPID == pid, lastPID == pid,
+            guard self.generation == token, self.taskPID == pid, self.lastPID == pid,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
             return true
         }
@@ -1020,7 +1020,7 @@ import SlipstreamCore
             return
         }
         let clicked = try await pointerGuide.click(at: point, pid: pid) {
-            guard generation == token, taskPID == pid, lastPID == pid,
+            guard self.generation == token, self.taskPID == pid, self.lastPID == pid,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
             return true
         }
@@ -1128,7 +1128,7 @@ import SlipstreamCore
         if let point = Desktop.pointerCenter(for: target) {
             routingStatus = "Showing “\(target.label)”"
             let showedPointer = try await pointerGuide.move(to: point, pid: target.pid) {
-                guard generation == token, taskPID == target.pid, lastPID == target.pid,
+                guard self.generation == token, self.taskPID == target.pid, self.lastPID == target.pid,
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
                       let window = Desktop.focusedWindow(target.pid), CFEqual(window, target.window),
                       Desktop.isStillValid(target) else { return false }

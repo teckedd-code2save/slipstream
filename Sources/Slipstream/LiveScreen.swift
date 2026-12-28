@@ -71,7 +71,7 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
 
     private func makeContentHash(_ png: Data?, ocr: String) -> String {
         let data = png ?? Data(ocr.utf8)
-        return Insecure.SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private func processPendingFrames() {
