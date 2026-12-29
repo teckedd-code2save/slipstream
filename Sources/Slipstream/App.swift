@@ -34,7 +34,7 @@ final class BubblePanel: NSPanel {
 /// CGEvent locations use a different Y axis and must not be compared to a panel frame.
 private func bubbleEventScreenLocation(_ event: NSEvent) -> CGPoint {
     if let window = event.window {
-        let point = window.convertPointToScreen(event.locationInWindow)
+        let point = window.convertPoint(toScreen: event.locationInWindow)
         return CGPoint(x: point.x, y: point.y)
     }
     // Windowless mouse events already use AppKit screen coordinates.

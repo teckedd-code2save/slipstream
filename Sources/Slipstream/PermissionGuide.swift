@@ -110,7 +110,7 @@ import SlipstreamCore
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if recovery && !allowed && access != .microphone {
                     HStack {
-                        Button("Recheck") { state.recheckPermission(access) }.controlSize(.small)
+                        Button("Recheck") { [weak self] in self?.state.recheckPermission(access) }.controlSize(.small)
                         Button("Reopen Slipstream") {
                             let configuration = NSWorkspace.OpenConfiguration()
                             configuration.createsNewApplicationInstance = true

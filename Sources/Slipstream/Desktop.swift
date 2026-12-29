@@ -83,7 +83,7 @@ enum Access: String, CaseIterable, Identifiable {
             if let target, Self.canControl(target, prompt: true) { return }
             if target == nil {
                 if Self.scoped {
-                    guard let targetKey, let all = Self.allApplicationsTarget() else {
+                    guard let targetKey = Self.targetKey, let all = Self.allApplicationsTarget() else {
                         openSettings(); return
                     }
                     let options: [String: Any] = [
