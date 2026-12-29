@@ -275,7 +275,7 @@ private func bubbleEventScreenLocation(_ event: NSEvent) -> CGPoint {
         // monitor. Let toggleBubble handle that click instead of dismissing and
         // immediately reopening the panel.
         if let button = statusItem?.button, let window = button.window {
-            let statusFrame = window.convertRectToScreen(button.frame)
+            let statusFrame = window.convertToScreen(button.frame)
             if statusFrame.contains(point) { return false }
         }
         return true
