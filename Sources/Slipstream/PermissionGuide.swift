@@ -137,7 +137,7 @@ import SlipstreamCore
                 self?.state.refreshAccess(after: access)
             }.controlSize(.small)
         }.padding(15).frame(width: 338).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        let host = NSHostingView(rootView: content)
+        let host = FirstClickHostingView(rootView: content)
         let window = panel ?? NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isOpaque = false

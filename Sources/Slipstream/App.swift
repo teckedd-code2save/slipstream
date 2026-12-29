@@ -29,6 +29,13 @@ final class BubblePanel: NSPanel {
     }
 }
 
+/// A non-activating panel must still deliver the first click to its controls
+/// while another application is frontmost. NSHostingView otherwise consumes
+/// that click while trying to make the panel key.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Use the event position, not the later pointer position, when deciding whether
 /// a click was outside the panel. Keep AppKit's bottom-left screen coordinates;
 /// CGEvent locations use a different Y axis and must not be compared to a panel frame.
@@ -252,7 +259,7 @@ private func bubbleEventScreenLocation(_ event: NSEvent) -> CGPoint {
             p.hidesOnDeactivate = false
             p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView: ListeningDock(state: state) { [weak self] in
+            p.contentView = FirstClickHostingView(rootView: ListeningDock(state: state) { [weak self] in
                 self?.resumeFromWakeIfNeeded()
                 self?.showBubble(focusInput: true)
             })
@@ -328,7 +335,7 @@ private func bubbleEventScreenLocation(_ event: NSEvent) -> CGPoint {
             p.becomesKeyOnlyIfNeeded = true
             p.isMovable = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
             p.onDismiss = { [weak self] in self?.dismissBubble() }
-            p.contentView = NSHostingView(rootView:BubbleView(state:state,
+            p.contentView = FirstClickHostingView(rootView:BubbleView(state:state,
                 onDismiss:{ [weak self] in self?.dismissBubble() },
                 onHeightChange:{ [weak self] height in self?.resizeBubble(height:height) }))
             panel = p

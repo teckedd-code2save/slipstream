@@ -145,7 +145,8 @@ import SlipstreamCore
     }
 
     private func downloadRuntime(_ manifest: RuntimeManifest, to partial: URL,
-                                 label: String, progress: @escaping (String, Double?) -> Void) async throws {
+                                 label: String, progress: @escaping (String, Double?) -> Void,
+                                 allowFreshRetry: Bool = true) async throws {
         let manager = FileManager.default
         if manager.fileExists(atPath: partial.path) {
             let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -196,6 +197,13 @@ import SlipstreamCore
             } else if size > manifest.size {
                 try? manager.removeItem(at: partial)
                 throw RuntimeError.message("\(label) download exceeded the pinned size. Retry for a fresh download.")
+            }
+            // curl 33 means the server refused the Range request. Retry once
+            // without -C - instead of repeatedly appending to a partial file.
+            if process.terminationStatus == 33, allowFreshRetry {
+                try? manager.removeItem(at: partial)
+                return try await downloadRuntime(manifest, to: partial, label: label,
+                                                 progress: progress, allowFreshRetry: false)
             }
             throw RuntimeError.message("\(label) download failed. Retry to resume.")
         }

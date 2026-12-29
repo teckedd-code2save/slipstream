@@ -25,7 +25,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Click inside the expanded panel to type or confirm. Check that no microphone playback or stop buttons appear and that replies stay silent.
 
 ## Voice bubble and download regression
-- With voice enabled, click the text field and Send button, then press Return. Verify the click is not swallowed, a typed draft is not overwritten by speech, and the latest transcription appears in a selectable card below the pill.
+- With another app frontmost and voice enabled, click the text field and Send button on the first click, then press Return. Verify the click is not swallowed, a typed draft is not overwritten by speech, and the latest transcription appears in a selectable card below the pill.
 - Let a partial transcription remain visible and click Send; verify it submits once and clears. Let a final utterance finish without clicking and verify automatic submission. If recognition cannot finish, verify the error is visible instead of leaving an unexplained transcript.
 - Click the S menu-bar item while the bubble is open and then click outside it. Verify one click toggles once and outside clicks still dismiss without being swallowed.
 - In Privacy, use Recheck after granting or revoking Screen Recording and per-app Accessibility. Verify the row follows the current target and that an older ad-hoc build is not reported as the installed copy.

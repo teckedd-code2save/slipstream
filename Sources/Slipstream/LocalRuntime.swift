@@ -111,10 +111,18 @@ struct MacHardware {
         _ = try await data("api/delete", ["model": model], method: "DELETE")
     }
     func installWhisper(progress: @escaping (String, Double?) -> Void) async throws {
+        try await installWhisper(progress: progress, allowFreshRetry: true)
+    }
+
+    private func installWhisper(progress: @escaping (String, Double?) -> Void,
+                                allowFreshRetry: Bool) async throws {
         let manager = FileManager.default
-        // Reuse a complete, verified model even when the speech executable was
-        // missing from an earlier interrupted installation.
+        // Reuse a complete, verified model, but do not report success if the
+        // speech executable is still missing. The setup path repairs runtimes
+        // before calling this method.
         if manager.fileExists(atPath: whisper.path), (try? Self.hash(whisper)) == Self.whisperHash {
+            _ = try executable("slipstream-whisper")
+            progress("Whisper ready", 1)
             return
         }
         if manager.fileExists(atPath: whisper.path) { try manager.removeItem(at: whisper) }
@@ -175,6 +183,13 @@ struct MacHardware {
                 try? manager.removeItem(at: partial)
             } else if size > Self.whisperBytes {
                 try? manager.removeItem(at: partial)
+            }
+            // curl 33 means the server refused the Range request. Keep the
+            // resumable part for ordinary network failures, but retry once
+            // from byte zero when resume is not supported.
+            if p.terminationStatus == 33, allowFreshRetry {
+                try? manager.removeItem(at: partial)
+                return try await installWhisper(progress: progress, allowFreshRetry: false)
             }
             throw RuntimeError.message("Whisper download failed. Retry to resume.")
         }

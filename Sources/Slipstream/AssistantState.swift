@@ -120,6 +120,7 @@ import SlipstreamCore
     /// Recheck the current macOS grant without treating a previous capture
     /// denial as permanent. Permission prompts still require explicit consent.
     func recheckPermission(_ access: Access) {
+        if access == .screen { Access.screenConsent.retry() }
         refreshAccess(after: access)
     }
 
@@ -132,8 +133,9 @@ import SlipstreamCore
         refreshAccess()
     }
 
-    func refreshAccess(after access: Access? = nil) {
-        if access == .screen { Access.screenConsent.retry() }
+    func refreshAccess(after _: Access? = nil) {
+        // Refreshing is not consent. In particular, do not clear a Screen
+        // Recording denial unless the user explicitly chooses Recheck/Grant.
         let hadMic = grantedAccess.contains(.microphone)
         updateAccess()
         if hadMic && !grantedAccess.contains(.microphone) && activeListening { stopActiveListening() }
