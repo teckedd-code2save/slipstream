@@ -111,31 +111,83 @@ struct MacHardware {
         _ = try await data("api/delete", ["model": model], method: "DELETE")
     }
     func installWhisper(progress: @escaping (String, Double?) -> Void) async throws {
-        if whisperReady {
-            if try Self.hash(whisper) == Self.whisperHash { return }
-            try FileManager.default.removeItem(at: whisper)
+        let manager = FileManager.default
+        // Reuse a complete, verified model even when the speech executable was
+        // missing from an earlier interrupted installation.
+        if manager.fileExists(atPath: whisper.path), (try? Self.hash(whisper)) == Self.whisperHash {
+            return
         }
-        try FileManager.default.createDirectory(at: Self.base, withIntermediateDirectories: true)
+        if manager.fileExists(atPath: whisper.path) { try manager.removeItem(at: whisper) }
+        try manager.createDirectory(at: Self.base, withIntermediateDirectories: true)
         let partial = Self.base.appendingPathComponent("ggml-small.bin.part")
+
+        func publish(_ archive: URL) throws {
+            if manager.fileExists(atPath: whisper.path) { try manager.removeItem(at: whisper) }
+            try manager.moveItem(at: archive, to: whisper)
+            progress("Whisper ready", 1)
+        }
+
+        // A complete partial download needs no network request. An oversized or
+        // corrupt partial must never be appended to another full response.
+        if manager.fileExists(atPath: partial.path) {
+            let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size == Self.whisperBytes {
+                if (try? Self.hash(partial)) == Self.whisperHash {
+                    try publish(partial)
+                    return
+                }
+                try manager.removeItem(at: partial)
+            } else if size > Self.whisperBytes || size == 0 {
+                try manager.removeItem(at: partial)
+            }
+        }
+
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        p.arguments = ["--fail", "--location", "--proto", "=https", "--retry", "3", "--continue-at", "-", "--output", partial.path, Self.whisperURL.absoluteString]
+        var arguments = ["--fail", "--location", "--proto", "=https", "--retry", "3"]
+        if manager.fileExists(atPath: partial.path) { arguments += ["--continue-at", "-"] }
+        arguments += ["--output", partial.path, Self.whisperURL.absoluteString]
+        p.arguments = arguments
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run()
-        defer { if p.isRunning { p.terminate() } }
+        defer { if p.isRunning { p.terminate(); p.waitUntilExit() } }
         while p.isRunning {
             try Task.checkCancellation()
             let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > Self.whisperBytes {
+                p.terminate(); p.waitUntilExit()
+                try? manager.removeItem(at: partial)
+                throw RuntimeError.message("Whisper download exceeded the pinned size. Retry for a fresh download.")
+            }
             progress("Downloading Whisper", min(1, Double(size) / Double(Self.whisperBytes)))
             try await Task.sleep(nanoseconds: 300_000_000)
         }
+        p.waitUntilExit()
         try Task.checkCancellation()
-        guard p.terminationStatus == 0 else { throw RuntimeError.message("Whisper download failed. Retry to resume.") }
+        let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if p.terminationStatus != 0 {
+            // If the transfer finished despite a curl/redirect error, verify it
+            // before asking the user to retry. Otherwise retain a resumable part.
+            if size == Self.whisperBytes {
+                if (try? Self.hash(partial)) == Self.whisperHash {
+                    try publish(partial)
+                    return
+                }
+                try? manager.removeItem(at: partial)
+            } else if size > Self.whisperBytes {
+                try? manager.removeItem(at: partial)
+            }
+            throw RuntimeError.message("Whisper download failed. Retry to resume.")
+        }
+        guard size == Self.whisperBytes else {
+            if size > Self.whisperBytes { try? manager.removeItem(at: partial) }
+            throw RuntimeError.message("Whisper download was incomplete. Retry to resume.")
+        }
         progress("Verifying Whisper", nil)
-        guard try Self.hash(partial) == Self.whisperHash else {
-            try? FileManager.default.removeItem(at: partial)
+        guard (try? Self.hash(partial)) == Self.whisperHash else {
+            try? manager.removeItem(at: partial)
             throw RuntimeError.message("Whisper checksum mismatch. Retry for a fresh download.")
         }
-        try FileManager.default.moveItem(at: partial, to: whisper)
+        try publish(partial)
     }
     nonisolated static func hash(_ url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }

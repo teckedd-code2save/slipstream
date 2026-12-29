@@ -106,10 +106,11 @@ import SlipstreamCore
             VStack(alignment: .leading, spacing: 4) {
                 Text(access.title).font(.headline)
                 Text(allowed ? "Allowed · Returning to Slipstream" : recovery && access != .microphone
-                     ? "Already enabled? macOS may still list an older build. Reopen the installed copy or replace the old entry with this app." : hint)
+                     ? "Already enabled? This copy may have a different signing identity or a stale entry. Reinstall or reopen it, then choose Recheck." : hint)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if recovery && !allowed && access != .microphone {
                     HStack {
+                        Button("Recheck") { state.recheckPermission(access) }.controlSize(.small)
                         Button("Reopen Slipstream") {
                             let configuration = NSWorkspace.OpenConfiguration()
                             configuration.createsNewApplicationInstance = true

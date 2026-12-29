@@ -19,14 +19,18 @@ enum Access: String, CaseIterable, Identifiable {
     static var scoped: Bool { targetKey != nil || ProcessInfo.processInfo.isOperatingSystemAtLeast(
         OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) }
 
+    private static func allApplicationsTarget() -> AnyObject? {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "kAXTrustedCheckTargetAllApplications") else { return nil }
+        return symbol.assumingMemoryBound(to: Unmanaged<AnyObject>?.self).pointee?.takeUnretainedValue()
+    }
+
     // Some versions of macOS separate all-apps control from legacy AX trust.
-    // Query the explicit scope without prompting or requesting additional access.
+    // On scoped systems AXIsProcessTrusted() can be true for just one allowed
+    // app, so query the explicit all-apps target before using the legacy fallback.
     @MainActor static var systemControl: Bool {
-        if AXIsProcessTrusted() { return true }
-        guard let targetKey, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
-                                                "kAXTrustedCheckTargetAllApplications") else { return false }
-        let all = symbol.assumingMemoryBound(to: Unmanaged<AnyObject>?.self).pointee?.takeUnretainedValue()
-        guard let all else { return false }
+        if !scoped { return AXIsProcessTrusted() }
+        guard let targetKey, let all = allApplicationsTarget() else { return false }
         let options: [String: Any] = [targetKey: all, kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false]
         return AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
@@ -36,15 +40,12 @@ enum Access: String, CaseIterable, Identifiable {
               let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let id = app.bundleIdentifier else { return false }
         if systemControl { return true }
+        // Readability is not proof of control on scoped macOS versions. Require
+        // the target-specific grant rather than accepting an AX read fallback.
+        guard let targetKey else { return false }
         var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
-        if let targetKey { options[targetKey] = id }
-        if AXIsProcessTrustedWithOptions(options as CFDictionary) { return true }
-        // On systems that support per-app grants, an authorized target may
-        // still be readable when the global trust API returns false.
-        guard scoped else { return false }
-        let target = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(target, 0.25)
-        return Desktop.attribute(target, kAXRoleAttribute) != nil
+        options[targetKey] = id
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 
     @MainActor static var screenConsent = ScreenConsent()
@@ -80,9 +81,20 @@ enum Access: String, CaseIterable, Identifiable {
             if !granted { openSettings() }
         case .accessibility:
             if let target, Self.canControl(target, prompt: true) { return }
-            if target == nil && !Self.scoped {
-                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-                _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+            if target == nil {
+                if Self.scoped {
+                    guard let targetKey, let all = Self.allApplicationsTarget() else {
+                        openSettings(); return
+                    }
+                    let options: [String: Any] = [
+                        targetKey: all,
+                        kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+                    ]
+                    _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                } else {
+                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                }
             }
             if !granted { openSettings() }
         }

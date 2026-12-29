@@ -17,11 +17,30 @@ final class BubblePanel: NSPanel {
     var onDismiss: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func sendEvent(_ event: NSEvent) {
+        // A non-activating panel still needs to become key for its TextField
+        // and buttons. Do this before AppKit routes the click to a control.
+        if event.type == .leftMouseDown && !isKeyWindow { makeKey() }
+        super.sendEvent(event)
+    }
     override func cancelOperation(_ sender: Any?) { onDismiss?() }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onDismiss?() } else { super.keyDown(with: event) }
     }
 }
+
+/// Use the event position, not the later pointer position, when deciding whether
+/// a click was outside the panel. Keep AppKit's bottom-left screen coordinates;
+/// CGEvent locations use a different Y axis and must not be compared to a panel frame.
+private func bubbleEventScreenLocation(_ event: NSEvent) -> CGPoint {
+    if let window = event.window {
+        let point = window.convertPointToScreen(event.locationInWindow)
+        return CGPoint(x: point.x, y: point.y)
+    }
+    // Windowless mouse events already use AppKit screen coordinates.
+    return event.locationInWindow
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let state = AssistantState()
     var statusItem: NSStatusItem?
@@ -72,7 +91,9 @@ final class BubblePanel: NSPanel {
             guard let self else { return }
             self.setup?.orderOut(nil)
             self.state.startLaunchListening()
-            if !self.state.activeListening { self.showBubble() }
+            if !self.state.activeListening || !self.state.prompt.isEmpty {
+                self.showBubble(focusInput: !self.state.prompt.isEmpty)
+            }
         }
         statusItem = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         statusItem?.button?.image = markImage()
@@ -198,17 +219,22 @@ final class BubblePanel: NSPanel {
     private func resumeFromWakeIfNeeded() {
         if wakeRecovery.userResume() { state.startLaunchListening() }
     }
-    func dismissBubble() {
-        guard panel?.isVisible == true else { return }
+    func dismissBubble(preservePrompt: Bool = false) {
         stopOutsideMonitoring()
+        guard panel?.isVisible == true else { return }
         state.bubbleVisible = false
         state.focusPromptOnPresentation = false
         state.activeTranscript = ""
         state.response = ""
         if !state.activeListening || state.phase != "idle" {
             // Dismissal is also a takeover: Escape or an outside click stops
-            // active work even when the microphone session stays on.
-            state.cancel(); state.response = ""; state.prompt = ""
+            // active work even when the microphone session stays on. Setup and
+            // Settings may explicitly preserve an editable draft instead.
+            state.cancel(); state.response = ""
+            if !preservePrompt {
+                state.prompt = ""
+                state.promptFromTranscription = false
+            }
         }
         panel?.orderOut(nil)
         updateDock()
@@ -242,15 +268,28 @@ final class BubblePanel: NSPanel {
             window.setFrameTopLeftPoint(NSPoint(x: round(frame.midX - window.frame.width / 2), y: frame.maxY - 4))
         }
     }
+    private func shouldDismissBubble(at location: CGPoint, panel: BubblePanel) -> Bool {
+        let point = NSPoint(x: location.x, y: location.y)
+        if panel.frame.contains(point) { return false }
+        // On newer macOS versions a status-item click can also reach the global
+        // monitor. Let toggleBubble handle that click instead of dismissing and
+        // immediately reopening the panel.
+        if let button = statusItem?.button, let window = button.window {
+            let statusFrame = window.convertRectToScreen(button.frame)
+            if statusFrame.contains(point) { return false }
+        }
+        return true
+    }
     private func startOutsideMonitoring() {
         stopOutsideMonitoring()
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            let location = bubbleEventScreenLocation(event)
             // Let the original click reach its destination untouched.
             MainActor.assumeIsolated {
                 if isSyntheticPointerEvent(event) { return }
                 if let self, let panel = self.panel, panel.isVisible,
-                   event.window !== panel, !panel.frame.contains(NSEvent.mouseLocation) {
+                   self.shouldDismissBubble(at: location, panel: panel) {
                     self.dismissBubble()
                 }
             }
@@ -258,8 +297,10 @@ final class BubblePanel: NSPanel {
         }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             guard !isSyntheticPointerEvent(event) else { return }
+            let location = bubbleEventScreenLocation(event)
             Task { @MainActor in
-                guard let self, let panel = self.panel, panel.isVisible else { return }
+                guard let self, let panel = self.panel, panel.isVisible,
+                      self.shouldDismissBubble(at: location, panel: panel) else { return }
                 self.dismissBubble()
             }
         }
@@ -269,7 +310,14 @@ final class BubblePanel: NSPanel {
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor); self.globalMouseMonitor = nil }
     }
     func showBubble(focusInput: Bool = false) {
-        if panel?.isVisible == true { return }
+        if panel?.isVisible == true {
+            if focusInput {
+                state.focusPromptOnPresentation = true
+                state.bubblePresentation += 1
+                panel?.makeKeyAndOrderFront(nil)
+            }
+            return
+        }
         state.bubbleVisible = true
         state.focusPromptOnPresentation = focusInput
         dock?.orderOut(nil)
@@ -277,6 +325,7 @@ final class BubblePanel: NSPanel {
         if panel == nil {
             let p = BubblePanel(contentRect:NSRect(x:0,y:0,width:344,height:52),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = true; p.level = .floating
+            p.becomesKeyOnlyIfNeeded = true
             p.isMovable = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
             p.onDismiss = { [weak self] in self?.dismissBubble() }
             p.contentView = NSHostingView(rootView:BubbleView(state:state,
@@ -311,7 +360,8 @@ final class BubblePanel: NSPanel {
         return w
     }
     @objc func showSetup() {
-        state.stopActiveListening(); dismissBubble()
+        dismissBubble(preservePrompt: true)
+        state.stopActiveListening()
         settings?.orderOut(nil)
         if setup == nil { setup = makeWindow(title:"Set up Slipstream",size:NSSize(width:850,height:640),content:SetupView(state:state)) }
         setup?.delegate = self
@@ -321,7 +371,7 @@ final class BubblePanel: NSPanel {
         if settings?.isVisible != true {
             couldListenBeforeSettings = state.listenOnLaunch && state.useMicrophone && Access.microphone.granted
         }
-        dismissBubble()
+        dismissBubble(preservePrompt: true)
         state.settingsOpened()
         setup?.orderOut(nil)
         if settings == nil { settings = makeWindow(title:"Slipstream Settings",size:NSSize(width:850,height:650),content:SettingsView(state:state)) }

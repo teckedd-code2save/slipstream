@@ -150,19 +150,21 @@ import SlipstreamCore
         if manager.fileExists(atPath: partial.path) {
             let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             if size == manifest.size {
-                if try Self.hash(partial) == manifest.sha256 { return }
+                if (try? Self.hash(partial)) == manifest.sha256 { return }
                 try manager.removeItem(at: partial)
-            } else if size > manifest.size {
+            } else if size > manifest.size || size == 0 {
                 try manager.removeItem(at: partial)
             }
         }
         try manager.createDirectory(at: partial.deletingLastPathComponent(), withIntermediateDirectories: true)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = [
-            "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
-            "--retry", "3", "--continue-at", "-", "--output", partial.path, manifest.url
+        var arguments = [
+            "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--retry", "3"
         ]
+        if manager.fileExists(atPath: partial.path) { arguments += ["--continue-at", "-"] }
+        arguments += ["--output", partial.path, manifest.url]
+        process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch {
@@ -175,7 +177,7 @@ import SlipstreamCore
             try Task.checkCancellation()
             let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             if size > manifest.size {
-                process.terminate()
+                process.terminate(); process.waitUntilExit()
                 try? manager.removeItem(at: partial)
                 throw RuntimeError.message("\(label) download exceeded the pinned size. Retry for a fresh download.")
             }
@@ -184,16 +186,29 @@ import SlipstreamCore
         }
         process.waitUntilExit()
         try Task.checkCancellation()
-        guard process.terminationStatus == 0 else {
+        let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if process.terminationStatus != 0 {
+            // A redirect can report an error after the complete file arrived.
+            // Verify that case before discarding a usable download.
+            if size == manifest.size {
+                if (try? Self.hash(partial)) == manifest.sha256 { return }
+                try? manager.removeItem(at: partial)
+            } else if size > manifest.size {
+                try? manager.removeItem(at: partial)
+                throw RuntimeError.message("\(label) download exceeded the pinned size. Retry for a fresh download.")
+            }
             throw RuntimeError.message("\(label) download failed. Retry to resume.")
         }
-        let size = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size == manifest.size else {
-            try? manager.removeItem(at: partial)
-            throw RuntimeError.message("\(label) download was incomplete. Retry for a fresh download.")
+            if size > manifest.size {
+                try? manager.removeItem(at: partial)
+                throw RuntimeError.message("\(label) download exceeded the pinned size. Retry for a fresh download.")
+            }
+            // Keep a short partial file so the next attempt can resume it.
+            throw RuntimeError.message("\(label) download was incomplete. Retry to resume.")
         }
         progress("Verifying \(label)", nil)
-        guard try Self.hash(partial) == manifest.sha256 else {
+        guard (try? Self.hash(partial)) == manifest.sha256 else {
             try? manager.removeItem(at: partial)
             throw RuntimeError.message("\(label) checksum mismatch. Retry for a fresh download.")
         }

@@ -143,6 +143,21 @@ public struct ExecutionSession: Sendable {
 }
 
 
+/// Resolve the contents of the bubble without conflating a typed draft with a
+/// live transcription. A draft always wins; the transcript is a fallback for
+/// the send button and for voice-initiated submission.
+public enum BubbleSubmission {
+    public static func input(prompt: String, transcript: String) -> String {
+        let typed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+        return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func isEmpty(_ value: String) -> Bool {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 /// A background session can require a wake phrase regardless of waveform visibility.
 public enum VoiceActivation {
     public static func acceptsDirectSpeech(expanded: Bool, docked: Bool, requireWakePhrase: Bool) -> Bool {
