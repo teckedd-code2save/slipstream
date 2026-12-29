@@ -180,11 +180,26 @@ public enum ActionGate {
         }
         return review ? .confirm : .allow
     }
-    public static func control(_ proposal: Proposal, label: String, objective: String, trusted: Bool = false) -> GateResult {
+    public static func control(_ proposal: Proposal, label: String, objective: String, trusted: Bool = false, booking: Bool = false) -> GateResult {
         guard proposal.action != .answer else { return .allow }
         let name = label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if Phrases.contains(name, ["password","passcode","one time code","security code","private key","unlock","erase","delete","remove","purchase","pay now","transfer funds","send","submit","order","buy","quit","close"]) {
             return .block("This control requires manual interaction.")
+        }
+        let finalBookingControl = Phrases.contains(name, [
+            "book", "reserve", "confirm", "submit", "schedule", "checkout", "pay", "purchase",
+            "order", "buy", "send", "sign", "approve", "accept", "complete booking", "place order"
+        ])
+        if booking && finalBookingControl { return .confirm }
+        if booking && trusted {
+            // An explicit reservation authorizes navigation and selection, but
+            // never the final transaction. Routine form values must be present
+            // in the spoken request rather than invented by the model.
+            if proposal.action == .press, Phrases.contains(name, [
+                "next", "back", "previous", "search", "available", "appointment", "appointments",
+                "service", "services", "date", "dates", "time", "times", "calendar", "select", "choose"
+            ]) { return .allow }
+            if proposal.action == .setText, containsExactText(proposal.text, in: objective) { return .allow }
         }
         let direct = objective.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
         if proposal.action == .press, ["back","forward","next tab","previous tab","zoom in","zoom out"].contains(name),
@@ -194,6 +209,15 @@ public enum ActionGate {
         // add a second approval prompt to every routine command.
         if trusted && explicitlyNamesControl(proposal, label: label, objective: objective) { return .allow }
         return .confirm
+    }
+
+    private static func containsExactText(_ text: String, in objective: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.utf8.count <= 4000, !SecretFilter.blocks(value) else { return false }
+        guard let range = objective.range(of: value, options: .caseInsensitive) else { return false }
+        let before = objective[..<range.lowerBound].last
+        let after = objective[range.upperBound...].first
+        return before?.isLetter != true && after?.isLetter != true
     }
 
     private static func explicitlyNamesControl(_ proposal: Proposal, label: String, objective: String) -> Bool {

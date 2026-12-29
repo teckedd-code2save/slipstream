@@ -105,10 +105,22 @@ struct BubbleView: View {
 
     private var reviewText: String {
         let prefix = state.contextualRequest ? "Contextual request — review before acting.\n" : ""
-        if !state.pendingSteps.isEmpty { return prefix + state.pendingSteps.map(\.summary).joined(separator: "\n") }
-        guard let action = state.pending, let target = state.pendingTarget else { return prefix }
-        if action.action == .press { return prefix + "Press “\(target.label)”?" }
-        return prefix + "Replace text in “\(target.label)”?\n\(action.text)"
+        var message: String
+        if !state.pendingSteps.isEmpty {
+            message = prefix + state.pendingSteps.map(\.summary).joined(separator: "\n")
+        } else if let visual = state.pendingVisualGame {
+            let reason = visual.proposal.text.isEmpty ? "" : "\n\(visual.proposal.text)"
+            message = prefix + "Click “\(visual.region.label)” in the game?" + reason
+        } else if let action = state.pending, let target = state.pendingTarget {
+            message = action.action == .press ? prefix + "Press “\(target.label)”?" :
+                prefix + "Replace text in “\(target.label)”?\n\(action.text)"
+        } else {
+            return prefix
+        }
+        if !state.bookingDetails.isEmpty {
+            message += "\n\nBooking details:\n" + state.bookingDetails.joined(separator: "\n")
+        }
+        return message
     }
 
     @ViewBuilder private var details: some View {

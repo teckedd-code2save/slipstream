@@ -83,10 +83,13 @@ public struct DecisionRequest: Sendable {
     /// True when the current request needed earlier turns or visible evidence
     /// to resolve. Such plans remain reference-driven and require review.
     public let contextual: Bool
-    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "", allowsControls: Bool = true, events: [String] = [], focus: String = "", window: String = "", phase: String = "", contextual: Bool = false) {
+    /// Volatile screen/AX metadata used by the executor to reject stale actions.
+    public let contextRevision: ContextRevision?
+    public init(objective: String, context: String, image: Data?, candidates: [DecisionCandidate], history: [String] = [], conversation: String = "", allowsControls: Bool = true, events: [String] = [], focus: String = "", window: String = "", phase: String = "", contextual: Bool = false, contextRevision: ContextRevision? = nil) {
         self.objective = objective; self.context = context; self.image = image
         self.allowsControls = allowsControls; self.candidates = allowsControls ? candidates : []; self.history = history; self.conversation = conversation
         self.events = Array(events.prefix(6)); self.focus = String(focus.prefix(160)); self.window = String(window.prefix(160)); self.phase = String(phase.prefix(40)); self.contextual = contextual
+        self.contextRevision = contextRevision
     }
     public func validated(_ proposal: Proposal) -> Bool {
         guard allowsControls || proposal.action == .answer else { return false }

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import ScreenCaptureKit
 import Vision
 import AVFoundation
@@ -115,7 +116,12 @@ struct DesktopContext {
     let text: String
     let targets: [DesktopTarget]
     let image: Data?
+    let revision: ContextRevision?
     var candidates: [DecisionCandidate] { targets.map { .init(id: $0.id, kind: $0.kind, label: $0.label) } }
+
+    init(text: String, targets: [DesktopTarget], image: Data?, revision: ContextRevision? = nil) {
+        self.text = text; self.targets = targets; self.image = image; self.revision = revision
+    }
 }
 enum Desktop {
     static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -375,6 +381,7 @@ enum Desktop {
         var rows: [String] = ["Application: \(appName)"]
         var targets: [DesktopTarget] = []
         let window = allowed ? focusedWindow(pid) : nil
+        let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
         if !allowAX { rows.append("Accessibility is disabled in Slipstream.") }
         else if !allowed { rows.append("Accessibility permission not granted; computer actions unavailable until granted in System Settings.") }
         else if window == nil { rows.append("No accessible focused window; activate the target app.") }
@@ -416,20 +423,37 @@ enum Desktop {
             try Task.checkCancellation()
         }
         if allowed && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
+        // Hash only the accessible snapshot, before OCR is appended. The
+        // signature is process-local metadata; it is never persisted or sent
+        // to the model as authority to act.
+        var hasher = Hasher()
+        hasher.combine(rows)
+        let accessibilitySignature = hasher.finalize()
+        var revisionFrameID: UInt64?
+        var revisionStreamID: UUID?
+        if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle {
+            revisionFrameID = liveObservation.frameID
+            revisionStreamID = liveObservation.streamID
+        }
         var png: Data?
         if screenAllowed {
             do {
                 try Task.checkCancellation()
-                let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? ""
                 if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
                    Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
                     rows.append("OCR: \(liveObservation.text)")
-                    return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil)
+                    return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil,
+                                          revision: ContextRevision(screenFrameID: revisionFrameID, accessibilitySignature: accessibilitySignature, screenStreamID: revisionStreamID))
                 }
+                // A one-shot screenshot has no live stream/frame identity.
+                // Do not carry forward an older live observation's identifiers
+                // when the capture falls back to a new screenshot.
+                revisionFrameID = nil
+                revisionStreamID = nil
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 try Task.checkCancellation()
                 let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
-                let title = window.map { string($0, kAXTitleAttribute) } ?? ""
+                let title = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
                 let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
                 if matches.count == 1, let candidate = matches.first {
                     let config = SCStreamConfiguration()
@@ -451,8 +475,50 @@ enum Desktop {
                 rows.append("Window capture unavailable; using accessible controls only.")
             }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }
-        return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png)
+        return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png,
+                              revision: ContextRevision(screenFrameID: revisionFrameID, accessibilitySignature: accessibilitySignature, screenStreamID: revisionStreamID))
     }
+    private static func axPoint(_ value: CFTypeRef?) -> CGPoint? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        let axValue = value as! AXValue
+        guard AXValueGetType(axValue) == .cgPoint else { return nil }
+        var point = CGPoint.zero
+        guard AXValueGetValue(axValue, .cgPoint, &point) else { return nil }
+        return point
+    }
+
+    private static func axSize(_ value: CFTypeRef?) -> CGSize? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        let axValue = value as! AXValue
+        guard AXValueGetType(axValue) == .cgSize else { return nil }
+        var size = CGSize.zero
+        guard AXValueGetValue(axValue, .cgSize, &size) else { return nil }
+        return size
+    }
+
+    /// Whether a point is in an active CoreGraphics display. AX positions and
+    /// CGEvent coordinates use the global top-left Quartz space; AppKit's
+    /// NSScreen.frame uses a different origin and is not used for this check.
+    static func isDisplayPoint(_ point: CGPoint) -> Bool {
+        guard point.x.isFinite, point.y.isFinite else { return false }
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return false }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &displays, &count) == .success,
+              Int(count) <= displays.count else { return false }
+        return displays[0..<Int(count)].contains { CGDisplayBounds($0).contains(point) }
+    }
+
+    /// Center of the current AX control in CoreGraphics screen coordinates.
+    /// No window-center fallback: a missing bound must never become a blind click.
+    static func pointerCenter(for target: DesktopTarget) -> CGPoint? {
+        guard let origin = axPoint(attribute(target.element, kAXPositionAttribute)),
+              let size = axSize(attribute(target.element, kAXSizeAttribute)) else { return nil }
+        let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        guard size.width > 0, size.height > 0, isDisplayPoint(point) else { return nil }
+        return point
+    }
+
     static func isStillValid(_ target: DesktopTarget) -> Bool {
         let role = string(target.element, kAXRoleAttribute)
         guard !role.isEmpty, role != "AXSecureTextField", string(target.element, kAXSubroleAttribute) != "AXSecureTextField",
