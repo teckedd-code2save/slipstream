@@ -35,17 +35,7 @@ jobs:
       - name: Confirm architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Test
-        run: |
-          set +e
-          swift test > /tmp/slipstream-test.log 2>&1
-          status=$?
-          cat /tmp/slipstream-test.log
-          if [[ $status -ne 0 ]]; then
-            grep -E 'error:|failed|XCTAssert' /tmp/slipstream-test.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-          fi
-          exit $status
+        run: swift test
       - name: Package and smoke test
         run: bash scripts/package.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

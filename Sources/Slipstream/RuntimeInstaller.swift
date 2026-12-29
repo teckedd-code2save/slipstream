@@ -199,7 +199,7 @@ import SlipstreamCore
                 throw RuntimeError.message("\(label) download exceeded the pinned size. Retry for a fresh download.")
             }
             // curl 33 means the server refused the Range request. Retry once
-            // without -C - instead of repeatedly appending to a partial file.
+            // without -C - instead of repeatedly failing to resume.
             if process.terminationStatus == 33, allowFreshRetry {
                 try? manager.removeItem(at: partial)
                 return try await downloadRuntime(manifest, to: partial, label: label,

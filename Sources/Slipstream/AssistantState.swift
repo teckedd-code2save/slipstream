@@ -512,7 +512,7 @@ import SlipstreamCore
                         }, partial: { [weak self] text in
                             guard let self, self.listeningID == id else { return }
                             if self.bubbleVisible && self.phase == "idle" &&
-                                (self.prompt.isEmpty || self.promptFromTranscription) {
+                                (BubbleSubmission.isEmpty(self.prompt) || self.promptFromTranscription) {
                                 if !text.isEmpty && self.activeTranscript.isEmpty { self.response = "" }
                                 if self.activeTranscript != text {
                                     self.activeTranscript = text
