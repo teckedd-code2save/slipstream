@@ -296,6 +296,7 @@ private func bubbleEventScreenLocation(_ event: NSEvent) -> CGPoint {
             MainActor.assumeIsolated {
                 if isSyntheticPointerEvent(event) { return }
                 if let self, let panel = self.panel, panel.isVisible,
+                   event.window !== panel,
                    self.shouldDismissBubble(at: location, panel: panel) {
                     self.dismissBubble()
                 }
