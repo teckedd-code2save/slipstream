@@ -1,6 +1,13 @@
 import XCTest
 @testable import SlipstreamCore
 final class CoreTests: XCTestCase {
+    func testBubbleSubmissionKeepsTypedDraftAndUsesTranscriptAsFallback() {
+        XCTAssertEqual(BubbleSubmission.input(prompt: "  type this  ", transcript: "heard this"), "type this")
+        XCTAssertEqual(BubbleSubmission.input(prompt: " \n ", transcript: "  heard this  "), "heard this")
+        XCTAssertTrue(BubbleSubmission.isEmpty(" \n\t "))
+        XCTAssertFalse(BubbleSubmission.isEmpty("hello"))
+    }
+
     func testSpeechSurfaces() {
         XCTAssertTrue(VoiceActivation.acceptsDirectSpeech(expanded: false, docked: true, requireWakePhrase: false))
         XCTAssertFalse(VoiceActivation.acceptsDirectSpeech(expanded: false, docked: true, requireWakePhrase: true))
@@ -16,6 +23,15 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(consent.observe(enabled: false))
         XCTAssertTrue(consent.observe(enabled: true))
         XCTAssertFalse(consent.observe(enabled: false))
+    }
+
+    func testScreenConsentCanBeExplicitlyRechecked() {
+        var consent = ScreenConsent()
+        XCTAssertTrue(consent.observe(enabled: true))
+        consent.denied()
+        XCTAssertFalse(consent.observe(enabled: true))
+        consent.retry()
+        XCTAssertTrue(consent.observe(enabled: true))
     }
 
     func testProfiles() {

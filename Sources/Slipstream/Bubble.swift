@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import SlipstreamCore
 
 private struct VoiceWave: View {
     let level: Double
@@ -71,9 +72,7 @@ struct BubbleView: View {
             }.buttonStyle(.plain).help("Collapse (Esc)").accessibilityLabel("Collapse")
             if state.phase == "idle" {
                 let hint = state.activeListening ? "Ask Slippy" : "Type a request"
-                let caption = state.activeTranscript.isEmpty ? hint : state.activeTranscript
-                TextField(hint, text: $state.prompt, prompt: Text(caption).foregroundColor(
-                    state.activeTranscript.isEmpty ? Color.secondary : Color.primary))
+                TextField(hint, text: Binding(get: { state.prompt }, set: { state.setPrompt($0) }))
                     .textFieldStyle(.plain).font(.system(size: 15))
                     .focused($focused).onSubmit { state.submit() }
             } else {
@@ -87,20 +86,50 @@ struct BubbleView: View {
             if state.phase == "thinking" {
                 Button { state.cancel() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.plain).accessibilityLabel("Cancel task")
+            } else if state.phase == "idle" &&
+                (!BubbleSubmission.isEmpty(state.prompt) || !BubbleSubmission.isEmpty(state.activeTranscript)) {
+                Button { state.submit() } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(lavender)
+                }.buttonStyle(.plain).help("Submit request or transcription").accessibilityLabel("Submit")
             } else if state.activeListening && state.prompt.isEmpty {
                 VoiceWave(level: state.inputLevel)
                     .scaleEffect(0.72).frame(width: 48, height: 24)
                     .help(state.listeningStatus)
-            } else if !state.prompt.isEmpty && state.phase == "idle" {
-                Button { state.submit() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(lavender)
-                }.buttonStyle(.plain).accessibilityLabel("Submit")
             }
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
         .background(Color(white: 0.07), in: Capsule())
         .overlay(Capsule().strokeBorder(lavender.opacity(0.3)))
+    }
+
+    @ViewBuilder private var transcription: some View {
+        if !BubbleSubmission.isEmpty(state.activeTranscript) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Transcription").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if state.activeListening, !state.listeningStatus.isEmpty {
+                        Text(state.listeningStatus).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Text(state.activeTranscript)
+                    .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8).padding(.horizontal, 12)
+            .background(Color(white: 0.09), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    @ViewBuilder private var submissionMessage: some View {
+        if !state.submissionError.isEmpty {
+            Text(state.submissionError).font(.caption).foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+        }
     }
 
     private var reviewText: String {
@@ -150,7 +179,7 @@ struct BubbleView: View {
     }
 
     var body: some View {
-        VStack(spacing: 5) { pill; details }
+        VStack(spacing: 5) { pill; transcription; details; submissionMessage }
             .environment(\.colorScheme, .dark)
             .fixedSize(horizontal: false, vertical: true)
             .padding(4)
@@ -162,9 +191,8 @@ struct BubbleView: View {
             .onChange(of: state.focusPromptOnPresentation) { _, value in if value { focused = true } }
             .onChange(of: state.phase) { _, value in if value == "idle" { focused = state.focusPromptOnPresentation } }
             .onChange(of: focused) { _, value in if value { state.focusPromptOnPresentation = true } }
-            .onChange(of: state.prompt) { _, value in
-                if !value.isEmpty { state.response = ""; state.activeTranscript = "" }
-            }
+            .onChange(of: state.prompt) { _, _ in state.submissionError = "" }
+            .onChange(of: state.activeTranscript) { _, _ in state.submissionError = "" }
             .onExitCommand(perform: onDismiss)
     }
 }

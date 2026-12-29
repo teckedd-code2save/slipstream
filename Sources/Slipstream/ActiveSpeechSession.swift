@@ -105,7 +105,17 @@ final class InputMeter: @unchecked Sendable {
                     // Only a clean final recognition result is an utterance.
                     // A timeout or error must never become an action.
                     if allowed() && !paused() && finished && !failed && !text.isEmpty { utterance(text) }
-                    if (failed || !finished) && runtime.whisperReady { useWhisper = true }
+                    if failed || !finished {
+                        if runtime.whisperReady {
+                            // A partial Apple hypothesis is not a command. Re-record
+                            // the turn with the local Whisper worker instead.
+                            useWhisper = true
+                            continue
+                        }
+                        if failed || !text.isEmpty {
+                            throw RuntimeError.message("Speech recognition did not finish. Check microphone access and speak again, or choose Whisper Live in Voice settings.")
+                        }
+                    }
                     continue
                 }
                 useWhisper = true

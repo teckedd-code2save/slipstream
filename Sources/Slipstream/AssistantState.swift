@@ -21,6 +21,10 @@ import SlipstreamCore
     /// or focuses the prompt themselves. Background voice/approval bubbles never take keyboard focus.
     @Published var focusPromptOnPresentation = false
     @Published var prompt = ""
+    /// Distinguishes a transcript-filled prompt from a separately typed draft.
+    /// A new spoken turn may replace the former, but never the latter.
+    var promptFromTranscription = false
+    @Published var submissionError = ""
     @Published var response = "" {
         didSet { if !response.isEmpty && oldValue != response { lastResponseAt = Date() } }
     }
@@ -113,6 +117,13 @@ import SlipstreamCore
         access.openSettings()
     }
 
+    /// Recheck the current macOS grant without treating a previous capture
+    /// denial as permanent. Permission prompts still require explicit consent.
+    func recheckPermission(_ access: Access) {
+        if access == .screen { Access.screenConsent.retry() }
+        refreshAccess(after: access)
+    }
+
     func settingsOpened() {
         if let pid = lastPID, let app = NSRunningApplication(processIdentifier: pid),
            app.bundleIdentifier != "com.apple.systempreferences" {
@@ -122,7 +133,9 @@ import SlipstreamCore
         refreshAccess()
     }
 
-    func refreshAccess(after access: Access? = nil) {
+    func refreshAccess(after _: Access? = nil) {
+        // Refreshing is not consent. In particular, do not clear a Screen
+        // Recording denial unless the user explicitly chooses Recheck/Grant.
         let hadMic = grantedAccess.contains(.microphone)
         updateAccess()
         if hadMic && !grantedAccess.contains(.microphone) && activeListening { stopActiveListening() }
@@ -324,7 +337,15 @@ import SlipstreamCore
     private var listeningTask: Task<Void, Never>?
     private var listeningID = UUID()
     private var memory = ConversationMemory()
-    func clearConversation() { cancel(); memory.clear(); prompt = ""; response = ""; activeTranscript = "" }
+    func setPrompt(_ value: String) {
+        prompt = value
+        promptFromTranscription = false
+        submissionError = ""
+    }
+    func clearConversation() {
+        cancel(); memory.clear(); prompt = ""; promptFromTranscription = false
+        response = ""; activeTranscript = ""; submissionError = ""
+    }
     init() {
         let h = MacHardware(), defaults = UserDefaults.standard
         profile = ModelProfile.all.first { $0.id == defaults.string(forKey: "profile") } ??
@@ -490,9 +511,13 @@ import SlipstreamCore
                             if self.listeningStatus != value { self.listeningStatus = value }
                         }, partial: { [weak self] text in
                             guard let self, self.listeningID == id else { return }
-                            if self.bubbleVisible && self.phase == "idle" && self.prompt.isEmpty {
+                            if self.bubbleVisible && self.phase == "idle" &&
+                                (BubbleSubmission.isEmpty(self.prompt) || self.promptFromTranscription) {
                                 if !text.isEmpty && self.activeTranscript.isEmpty { self.response = "" }
-                                self.activeTranscript = text
+                                if self.activeTranscript != text {
+                                    self.activeTranscript = text
+                                    self.submissionError = ""
+                                }
                             }
                         }, utterance: { [weak self] text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
@@ -504,7 +529,11 @@ import SlipstreamCore
                         guard self.listeningID == id, Access.microphone.granted else { return }
                         if Date().timeIntervalSince(start) > 20 { retries = 0 }
                         retries = min(8, retries + 1)
-                        if retries == 3 { self.notice = error.localizedDescription }
+                        if retries == 3 {
+                            self.notice = error.localizedDescription
+                            self.response = self.notice
+                            self.onShowBubble?()
+                        }
                         self.inputLevel = 0
                         self.listeningStatus = "Reconnecting microphone"
                         let delay = min(2.0, 0.25 * pow(2.0, Double(retries - 1)))
@@ -552,28 +581,51 @@ import SlipstreamCore
             else if lower == "cancel" || lower == "cancel action" { cancel(); return }
             // A new addressed command can replace a pending approval too.
             // Ambient speech and a separately typed draft leave it untouched.
-            guard addressed != nil, prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard addressed != nil, prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || promptFromTranscription else { return }
             cancel()
         }
         if phase != "idle" || work != nil || pending != nil || !pendingSteps.isEmpty {
             // An explicitly addressed new command can redirect a running task.
             // Ambient speech and a separately typed draft never interrupt it.
             guard addressed != nil, lower != "confirm", lower != "confirm action",
-                  prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                  prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || promptFromTranscription else { return }
             // cancel() resets the state so the new command can proceed below.
             cancel()
         }
         guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else { return }
-        // Do not overwrite a separately typed draft.
-        guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Replace only a prompt filled by an earlier transcription. A
+        // separately typed draft always remains untouched.
+        guard prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || promptFromTranscription else { return }
         if !docked { onShowBubble?() }
         prompt = String(command.prefix(4000))
+        promptFromTranscription = true
+        submissionError = ""
         submit(docked: docked)
     }
     func submit(docked: Bool = false) {
-        var input = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, work == nil, pending == nil, pendingVisualGame == nil, pendingSteps.isEmpty, phase == "idle" else { return }
-        guard ready, !installing else { onShowSetup?(); return }
+        var input = BubbleSubmission.input(prompt: prompt, transcript: activeTranscript)
+        guard !input.isEmpty else {
+            submissionError = "Speak or type a request first."
+            return
+        }
+        // Keep a transcript-only submission editable if Setup has to open.
+        if BubbleSubmission.isEmpty(prompt) {
+            prompt = input
+            promptFromTranscription = true
+        }
+        guard work == nil, pending == nil, pendingVisualGame == nil, pendingSteps.isEmpty, phase == "idle" else {
+            submissionError = "Finish or cancel the current task before sending another request."
+            onShowBubble?()
+            return
+        }
+        guard ready, !installing else {
+            submissionError = installing
+                ? "Wait for the local models to finish installing, then send this request again."
+                : "Set up the local models, then send this request again."
+            onShowSetup?()
+            return
+        }
+        submissionError = ""
         stopProactiveVision()
         pointerGuide.cancel()
         bookingRequest = false
@@ -587,6 +639,7 @@ import SlipstreamCore
         activeTranscript = ""
         response = ""
         prompt = ""
+        promptFromTranscription = false
         expectedActivationBundleID = nil
         expectedActivationUntil = .distantPast
         gameRequest = RequestPlan.isGameRequest(input)
@@ -1215,6 +1268,7 @@ import SlipstreamCore
         expectedActivationBundleID = nil; expectedActivationUntil = .distantPast
         generation = UUID(); controlAccess = false; contextualRequest = false; bookingRequest = false; gameRequest = false; bookingDetails = []; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
         pending = nil; pendingTarget = nil; pendingContextRevision = nil; pendingVisualGame = nil; phase = "idle"
+        submissionError = ""
     }
     func close() { stopActiveListening(); cancel(); memory.clear(); installTask?.cancel(); runtime.stop() }
 }
