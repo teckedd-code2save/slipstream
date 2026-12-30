@@ -59,7 +59,8 @@ final class InputMeter: @unchecked Sendable {
 
     func run(runtime: LocalRuntime, allowed: @escaping () -> Bool,
              paused: @escaping () -> Bool, level: @escaping (Double) -> Void, status: @escaping (String) -> Void,
-             partial: @escaping (String) -> Void, utterance: @escaping (String) -> Void) async throws {
+             partial: @escaping (String) -> Void, intent: @escaping (UUID, String) -> Void,
+             utterance: @escaping (UUID, String) -> Void) async throws {
         let metering = Task { @MainActor in
             while !Task.isCancelled && allowed() {
                 level(paused() ? 0 : meter.read())
@@ -68,6 +69,7 @@ final class InputMeter: @unchecked Sendable {
         }
         defer { metering.cancel(); level(0); stop() }
         var useWhisper = runtime.whisperReady && !UserDefaults.standard.bool(forKey:"preferAppleSpeech")
+        var fallbackTurnID: UUID?
         while !Task.isCancelled && allowed() {
             if paused() {
                 status("Paused while Slipstream responds")
@@ -75,7 +77,11 @@ final class InputMeter: @unchecked Sendable {
                 continue
             }
             if !useWhisper {
-                let started = (try? await live.start(meter: meter, onPartial: partial)) == true
+                let turn = UUID()
+                let started = (try? await live.start(meter: meter, onPartial: { text in
+                    partial(text)
+                    intent(turn, text)
+                })) == true
                 try Task.checkCancellation()
                 guard allowed() else { return }
                 if started {
@@ -103,12 +109,16 @@ final class InputMeter: @unchecked Sendable {
                     live.stop()
                     try Task.checkCancellation()
                     // Only a clean final recognition result is an utterance.
-                    // A timeout or error must never become an action.
-                    if allowed() && !paused() && finished && !failed && !text.isEmpty { utterance(text) }
+                    // A timeout or error must never be promoted to a final command;
+                    // earlier partials have already been revision updates.
+                    if allowed() && !paused() && finished && !failed && !text.isEmpty { utterance(turn, text) }
                     if failed || !finished {
                         if runtime.whisperReady {
-                            // A partial Apple hypothesis is not a command. Re-record
-                            // the turn with the local Whisper worker instead.
+                            // Re-record with Whisper so a failed or incomplete
+                            // Apple pass can supply a corrected final result.
+                            // Keep the turn identity so an already submitted
+                            // identical partial is not executed again.
+                            fallbackTurnID = turn
                             useWhisper = true
                             continue
                         }
@@ -121,13 +131,19 @@ final class InputMeter: @unchecked Sendable {
                 useWhisper = true
             }
             guard runtime.whisperReady else { throw RuntimeError.message("On-device speech is unavailable. Install Whisper in Setup.") }
-            try await whisperLoop(runtime: runtime, allowed: allowed, paused: paused, status: status, partial: partial, utterance: utterance)
+            let initialTurnID = fallbackTurnID
+            fallbackTurnID = nil
+            try await whisperLoop(runtime: runtime, allowed: allowed, paused: paused, status: status,
+                                  partial: partial, intent: intent, utterance: utterance,
+                                  initialTurnID: initialTurnID)
         }
     }
 
     private func whisperLoop(runtime: LocalRuntime, allowed: @escaping () -> Bool,
                              paused: @escaping () -> Bool, status: @escaping (String) -> Void,
-                             partial: @escaping (String) -> Void, utterance: @escaping (String) -> Void) async throws {
+                             partial: @escaping (String) -> Void, intent: @escaping (UUID, String) -> Void,
+                             utterance: @escaping (UUID, String) -> Void,
+                             initialTurnID: UUID? = nil) async throws {
         let worker = Process(), input = Pipe(), output = Pipe()
         worker.executableURL = try runtime.executable("slipstream-whisper")
         worker.currentDirectoryURL = worker.executableURL?.deletingLastPathComponent()
@@ -156,6 +172,7 @@ final class InputMeter: @unchecked Sendable {
         engine.prepare()
         try engine.start()
         let turn = WhisperTurn()
+        var turnID = initialTurnID ?? UUID()
         // Read short decoder updates as soon as the pipe is readable.
         let lines = AsyncStream<String> { continuation in
             let handle = output.fileHandleForReading
@@ -189,7 +206,13 @@ final class InputMeter: @unchecked Sendable {
                 if parts[1] == "F" {
                     let valid = !turn.corrupt && !clean.isEmpty && !parts[2].trimmingCharacters(in: .whitespaces).isEmpty
                     turn.reset()
-                    if valid { utterance(clean) }
+                    if valid { utterance(turnID, clean) }
+                    turnID = UUID()
+                } else {
+                    // Partial and revised hypotheses are intent updates, not
+                    // final submissions. The UI router decides whether there
+                    // is enough context to act while the user keeps speaking.
+                    intent(turnID, turn.corrupt ? "" : clean)
                 }
             }
         }
@@ -203,6 +226,7 @@ final class InputMeter: @unchecked Sendable {
                 muted.toggle()
                 turn.epoch &+= 1
                 turn.reset()
+                turnID = UUID()
                 sink.setEpoch(muted ? nil : turn.epoch)
             }
             status(muted ? "Updating models" : "Listening · Whisper Live")

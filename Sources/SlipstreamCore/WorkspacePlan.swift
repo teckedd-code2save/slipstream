@@ -183,8 +183,14 @@ public enum ActionGate {
     public static func control(_ proposal: Proposal, label: String, objective: String, trusted: Bool = false, booking: Bool = false) -> GateResult {
         guard proposal.action != .answer else { return .allow }
         let name = label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if Phrases.contains(name, ["password","passcode","one time code","security code","private key","unlock","erase","delete","remove","purchase","pay now","transfer funds","send","submit","order","buy","quit","close"]) {
+        // Credential fields remain manual. Other consequential controls are
+        // reviewable rather than blocked merely because their labels contain
+        // action words such as delete, send, purchase, or quit.
+        if Phrases.contains(name, ["password","passcode","one time code","security code","private key"]) {
             return .block("This control requires manual interaction.")
+        }
+        if Phrases.contains(name, ["unlock","erase","delete","remove","purchase","pay now","transfer funds","send","submit","order","buy","quit","close"]) {
+            return .confirm
         }
         let finalBookingControl = Phrases.contains(name, [
             "book", "reserve", "confirm", "submit", "schedule", "checkout", "pay", "purchase",

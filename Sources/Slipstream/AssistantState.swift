@@ -179,6 +179,8 @@ import SlipstreamCore
     @Published var runningWorkspace = false
     @Published var routingStatus = ""
     private var windowFeed: Task<Void, Never>?
+    private var screenContextTask: Task<Void, Never>?
+    private var screenContextRequest = UUID()
     private var inferredSteps = false
     private var controlAccess = false
     private(set) var contextualRequest = false
@@ -189,6 +191,11 @@ import SlipstreamCore
 
     private func stopWindowFeed() {
         windowFeed?.cancel(); windowFeed = nil; streamingWindow = false
+        streamingRequest = UUID(); screenContextRequest = UUID()
+        streamingContextDirty = false
+        streamingTask?.cancel(); streamingTask = nil
+        screenContextTask?.cancel(); screenContextTask = nil
+        liveScreen.onObservation = nil
         liveScreen.stop()
     }
 
@@ -286,10 +293,52 @@ import SlipstreamCore
         }
     }
 
+    private func handleLiveScreenObservation(_ observation: ScreenObservation, listeningID id: UUID) {
+        guard listeningID == id, activeListening, liveWindow, includeScreen, useScreen,
+              Access.screen.granted, observation.pid == lastPID else { return }
+        if !streamingWindow { streamingWindow = true }
+        guard let turn = streamingTurn, !streamingText.isEmpty,
+              phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else { return }
+        // A new frame is new evidence, not a reason to reject the utterance.
+        // Refresh an in-flight pass; a completed response should not be rerun
+        // on every frame of an otherwise static screen.
+        guard streamingTask != nil || screenContextTask != nil else { return }
+        streamingContextDirty = true
+    }
+
+    private func currentLiveObservation() -> ScreenObservation? {
+        guard liveWindow, includeScreen, useScreen, Access.screen.granted,
+              let pid = lastPID else { return nil }
+        return liveScreen.currentObservation(pid: pid)
+    }
+
+    private func scheduleScreenContextRetry(turn: UUID, text: String, sessionID: UUID) {
+        guard screenContextTask == nil else { return }
+        let request = UUID()
+        screenContextRequest = request
+        screenContextTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.screenContextRequest == request { self.screenContextTask = nil }
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, self.screenContextRequest == request,
+                  self.listeningID == sessionID, self.activeListening,
+                  self.streamingTurn == turn, self.streamingText == text,
+                  self.phase == "idle", self.work == nil, self.pending == nil,
+                  self.pendingSteps.isEmpty else { return }
+            self.streamingContextDirty = false
+            self.scheduleStreamingIntent(turn: turn, text: text, force: true)
+        }
+    }
+
     private func startWindowFeed(id: UUID) {
         guard activeListening, liveWindow, includeScreen, useScreen, useMicrophone, Access.microphone.granted, Access.screen.granted else { return }
         stopProactiveVision()
         windowFeed?.cancel()
+        liveScreen.onObservation = { [weak self] observation in
+            self?.handleLiveScreenObservation(observation, listeningID: id)
+        }
         windowFeed = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.listeningID == id, self.activeListening else { return }
@@ -336,6 +385,13 @@ import SlipstreamCore
     private var activeSpeech: ActiveSpeechSession?
     private var listeningTask: Task<Void, Never>?
     private var listeningID = UUID()
+    private var streamingTask: Task<Void, Never>?
+    private var streamingRequest = UUID()
+    private var streamingContextDirty = false
+    private var streamingTurn: UUID?
+    private var streamingText = ""
+    private var streamingSubmittedTurn: UUID?
+    private var streamingSubmittedText = ""
     private var memory = ConversationMemory()
     func setPrompt(_ value: String) {
         prompt = value
@@ -473,6 +529,7 @@ import SlipstreamCore
             notice = "Enable the microphone and finish the current task first."; return
         }
         stopProactiveVision()
+        resetStreaming()
         let id = UUID(); listeningID = id
         activeListening = true; activeTranscript = ""; listeningStatus = "Starting microphone"
         listeningTask = Task { [weak self] in
@@ -519,9 +576,16 @@ import SlipstreamCore
                                     self.submissionError = ""
                                 }
                             }
-                        }, utterance: { [weak self] text in
+                        }, intent: { [weak self] turn, text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
-                            self.handleUtterance(text)
+                            self.scheduleStreamingIntent(turn: turn, text: text)
+                        }, utterance: { [weak self] turn, text in
+                            guard let self, self.listeningID == id, self.activeListening else { return }
+                            self.streamingRequest = UUID(); self.screenContextRequest = UUID()
+                            self.streamingContextDirty = false
+                            self.streamingTask?.cancel(); self.streamingTask = nil
+                            self.screenContextTask?.cancel(); self.screenContextTask = nil
+                            self.handleUtterance(text, turn: turn)
                         })
                         break
                     } catch {
@@ -550,6 +614,7 @@ import SlipstreamCore
     }
     func stopActiveListening() {
         if activeListening { cancel() }
+        resetStreaming()
         listeningID = UUID(); stopWindowFeed()
         listeningTask?.cancel(); listeningTask = nil
         activeSpeech?.stop(); activeSpeech = nil
@@ -557,9 +622,146 @@ import SlipstreamCore
         activeListening = false; activeTranscript = ""; listeningStatus = ""
         updateProactiveVision()
     }
-    private func handleUtterance(_ text: String) {
+    private func resetStreaming() {
+        streamingRequest = UUID()
+        screenContextRequest = UUID()
+        streamingContextDirty = false
+        streamingTask?.cancel()
+        streamingTask = nil
+        screenContextTask?.cancel()
+        screenContextTask = nil
+        streamingTurn = nil
+        streamingText = ""
+        streamingSubmittedTurn = nil
+        streamingSubmittedText = ""
+    }
+
+    private func scheduleStreamingIntent(turn: UUID, text: String, force: Bool = false) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            streamingRequest = UUID()
+            screenContextRequest = UUID()
+            streamingContextDirty = false
+            streamingTask?.cancel(); streamingTask = nil
+            screenContextTask?.cancel(); screenContextTask = nil
+            streamingText = ""
+            return
+        }
+        guard phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else { return }
+        if streamingTurn != Optional(turn) {
+            streamingRequest = UUID()
+            screenContextRequest = UUID()
+            streamingTask?.cancel(); streamingTask = nil
+            screenContextTask?.cancel(); screenContextTask = nil
+            streamingContextDirty = false
+            streamingTurn = turn
+            streamingText = ""
+            streamingSubmittedTurn = nil
+            streamingSubmittedText = ""
+        }
+        if streamingSubmittedTurn == turn && streamingSubmittedText == clean { return }
+        guard force || streamingText != clean || streamingTask == nil else { return }
+        streamingText = clean
+        streamingTask?.cancel()
+        screenContextTask?.cancel(); screenContextTask = nil
+        screenContextRequest = UUID()
+        streamingContextDirty = false
+        let request = UUID()
+        streamingRequest = request
+        let sessionID = listeningID
+        streamingTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.streamingRequest == request {
+                    self.streamingTask = nil
+                    if self.streamingContextDirty {
+                        self.scheduleScreenContextRetry(turn: turn, text: clean, sessionID: sessionID)
+                    }
+                }
+            }
+            guard !Task.isCancelled, self.listeningID == sessionID, self.activeListening,
+                  self.streamingRequest == request, self.streamingTurn == turn,
+                  self.streamingText == clean, self.ready, !self.installing,
+                  self.phase == "idle", self.work == nil, self.pending == nil,
+                  self.pendingSteps.isEmpty else { return }
+            // Coalesce decoder revisions briefly. This is not an end-of-speech
+            // decision; silence and recognizer end-of-turn finalize the turn.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, self.listeningID == sessionID, self.activeListening,
+                  self.streamingRequest == request, self.streamingTurn == turn,
+                  self.streamingText == clean, self.phase == "idle", self.work == nil,
+                  self.pending == nil, self.pendingSteps.isEmpty else { return }
+            let addressed = VoiceActivation.command(from: clean)
+            guard self.acceptsSpeech || addressed != nil else { return }
+            let command = addressed ?? clean
+            guard !VoiceActivation.isWakeWord(clean) else { return }
+            do {
+                let catalog = try await WorkspaceExecutor.discover()
+                try Task.checkCancellation()
+                guard self.listeningID == sessionID, self.activeListening,
+                      self.streamingRequest == request, self.streamingTurn == turn,
+                      self.streamingText == clean, self.phase == "idle", self.work == nil,
+                      self.pending == nil, self.pendingSteps.isEmpty else { return }
+                let docked = !self.bubbleVisible && addressed == nil
+                if let instant = InstantCommand.plan(command, catalog: catalog) {
+                    if instant.isActionableForStreaming {
+                        self.handleUtterance(clean, turn: turn, isStreaming: true,
+                                             prepared: PreparedRequestPlan(plan: instant, catalog: catalog))
+                    }
+                    return
+                }
+                let observation = self.currentLiveObservation()
+                // The observation read above already includes any frames that
+                // arrived during discovery; only later changes need a retry.
+                self.streamingContextDirty = false
+                let visibleContext = observation.map { String($0.text.prefix(4000)) } ?? ""
+                let menu = RequestMenu(command, catalog: catalog,
+                                       conversation: self.memory.context,
+                                       visibleContext: visibleContext)
+                let plan = try await self.runtime.understand(menu, model: self.profile.model, docked: docked)
+                try Task.checkCancellation()
+                guard self.listeningID == sessionID, self.activeListening,
+                      self.streamingRequest == request, self.streamingTurn == turn,
+                      self.streamingText == clean, self.phase == "idle", self.work == nil,
+                      self.pending == nil, self.pendingSteps.isEmpty else { return }
+                let currentObservation = self.currentLiveObservation()
+                let contextChanged = observation?.streamID != currentObservation?.streamID ||
+                    observation?.frameID != currentObservation?.frameID ||
+                    observation?.contentHash != currentObservation?.contentHash
+                if contextChanged, RequestPlan.needsContextualRouting(plan, request: clean) {
+                    // Replan from the newest frame when the result depends on
+                    // that context. Explicit low-risk computer-use commands do
+                    // not wait for a changing screen to become quiet.
+                    self.streamingContextDirty = true
+                    return
+                }
+                if plan.isActionableForStreaming {
+                    self.handleUtterance(clean, turn: turn, isStreaming: true,
+                                         prepared: PreparedRequestPlan(plan: plan, catalog: catalog))
+                }
+            } catch {}
+        }
+    }
+
+    private func handleUtterance(_ text: String, turn: UUID? = nil, isStreaming: Bool = false,
+                                 prepared: PreparedRequestPlan? = nil) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        let sameTurnRevision = turn != nil && streamingTurn == turn
+        defer {
+            if !isStreaming, let turn, streamingTurn == turn {
+                streamingTurn = nil
+                streamingText = ""
+            }
+        }
+        if isStreaming {
+            guard turn == streamingTurn, streamingText == clean, activeListening,
+                  phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty,
+                  streamingSubmittedTurn != turn || streamingSubmittedText != clean else { return }
+        } else if let turn {
+            if streamingSubmittedTurn == turn && streamingSubmittedText == clean { return }
+            if streamingTurn == turn && streamingText == clean && work != nil { return }
+        }
         if VoiceActivation.isWakeWord(clean) {
             if phase == "idle" {
                 onShowBubble?()
@@ -579,15 +781,18 @@ import SlipstreamCore
             guard bubbleVisible || addressed != nil else { return }
             if lower == "confirm" || lower == "confirm action" { confirm(); return }
             else if lower == "cancel" || lower == "cancel action" { cancel(); return }
-            // A new addressed command can replace a pending approval too.
-            // Ambient speech and a separately typed draft leave it untouched.
-            guard addressed != nil, prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || promptFromTranscription else { return }
+            // A new addressed command or a changed final revision of this
+            // turn can replace a pending approval. Other ambient speech and
+            // a separately typed draft leave it untouched.
+            guard (addressed != nil || sameTurnRevision),
+                  prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || promptFromTranscription else { return }
             cancel()
         }
         if phase != "idle" || work != nil || pending != nil || !pendingSteps.isEmpty {
-            // An explicitly addressed new command can redirect a running task.
-            // Ambient speech and a separately typed draft never interrupt it.
-            guard addressed != nil, lower != "confirm", lower != "confirm action",
+            // An explicitly addressed new command or a changed final revision
+            // of this turn can redirect a running task. Other ambient speech
+            // and a separately typed draft never interrupt it.
+            guard (addressed != nil || sameTurnRevision), lower != "confirm", lower != "confirm action",
                   prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || promptFromTranscription else { return }
             // cancel() resets the state so the new command can proceed below.
             cancel()
@@ -600,9 +805,25 @@ import SlipstreamCore
         prompt = String(command.prefix(4000))
         promptFromTranscription = true
         submissionError = ""
-        submit(docked: docked)
+        let previousGeneration = generation
+        submit(docked: docked, prepared: prepared)
+        if let turn, generation != previousGeneration {
+            // Record both provisional and final submissions. A repeated final
+            // result for the same turn/text is then a no-op, while a corrected
+            // final text remains eligible as a revision.
+            streamingSubmittedTurn = turn
+            streamingSubmittedText = clean
+        }
     }
-    func submit(docked: Bool = false) {
+    func submit(docked: Bool = false, prepared: PreparedRequestPlan? = nil) {
+        if prepared == nil {
+            // A final or manual submission supersedes any in-flight partial
+            // planning pass. Keep the turn markers for deduplication.
+            streamingRequest = UUID(); screenContextRequest = UUID()
+            streamingContextDirty = false
+            streamingTask?.cancel(); streamingTask = nil
+            screenContextTask?.cancel(); screenContextTask = nil
+        }
         var input = BubbleSubmission.input(prompt: prompt, transcript: activeTranscript)
         guard !input.isEmpty else {
             submissionError = "Speak or type a request first."
@@ -635,6 +856,10 @@ import SlipstreamCore
         pendingPlayback = nil
         let token = UUID()
         generation = token
+        if prepared == nil, let turn = streamingTurn, !streamingText.isEmpty {
+            streamingSubmittedTurn = turn
+            streamingSubmittedText = streamingText
+        }
         phase = "thinking"
         activeTranscript = ""
         response = ""
@@ -653,6 +878,7 @@ import SlipstreamCore
         work = Task {
             defer { finishWork(token) }
             do {
+                var activePrepared = prepared
                 routingStatus = "Understanding your request"
                 let model = profile.model
                 if let quick = QuickAnswer.arithmetic(input) {
@@ -666,10 +892,11 @@ import SlipstreamCore
                     return
                 }
                 let catalog: ToolCatalog
-                if RequestMenu.isKnowledgeRequest(input) {
-                    // Pure answer or creative tasks never need a desktop inventory.
-                    catalog = ToolCatalog([])
+                if let activePrepared {
+                    catalog = activePrepared.catalog
                 } else {
+                    // Discovery is routing input, not a reason to block an
+                    // answer or an explicit desktop request by keyword.
                     catalog = try await WorkspaceExecutor.discover()
                 }
                 try Task.checkCancellation()
@@ -677,14 +904,20 @@ import SlipstreamCore
                 if let followUp, Date() < followUp.until,
                    let continued = RequestMenu.continuePlayback(followUp.goal, reply: input, catalog: catalog) {
                     input = continued
+                    activePrepared = nil
                     gameRequest = RequestPlan.isGameRequest(input)
                     execution = ExecutionSession(objective: input, maximumSteps: gameRequest ? 12 : .max)
                 }
-                let menu = RequestMenu(input, catalog: catalog)
-                var plan = try await runtime.understand(menu, model: model, docked: docked)
+                var plan: RequestPlan
+                if let activePrepared {
+                    plan = activePrepared.plan
+                } else {
+                    let menu = RequestMenu(input, catalog: catalog)
+                    plan = try await runtime.understand(menu, model: model, docked: docked)
+                }
                 var contextual = false
                 let needsContext = RequestPlan.needsContextualRouting(plan, request: input)
-                if needsContext, !memory.context.isEmpty {
+                if needsContext {
                     let shouldSeeWindow: Bool
                     switch plan {
                     case .controls, .clarify, .execute(_):
@@ -712,7 +945,7 @@ import SlipstreamCore
                 try Task.checkCancellation()
                 guard generation == token else { return }
                 if docked {
-                    guard acceptsSpeech, taskPID == lastPID, plan != .ignore, plan != .clarify else {
+                    guard acceptsSpeech, taskPID == lastPID else {
                         execution = nil
                         return
                     }
@@ -727,7 +960,10 @@ import SlipstreamCore
                     response = report
                     execution = nil
                     return
-                case .ignore: execution = nil; return
+                case .ignore:
+                    response = "I didn’t perform an action. Tell me what you’d like me to do instead."
+                    execution = nil
+                    return
                 case .execute(let steps):
                     let review = contextual || ActionGate.needsReview(steps, request: input)
                     try await runWorkspace(steps, inferred: review, approved: false, token: token)
@@ -766,13 +1002,31 @@ import SlipstreamCore
             }
         }
     }
+    /// Manual Send supersedes any active partial turn without confusing a
+    /// separately typed draft with a transcription.
+    func submitManual() {
+        let previousGeneration = generation
+        submit()
+        if generation != previousGeneration {
+            streamingTurn = nil
+            streamingText = ""
+        }
+    }
+
     /// Collect a bounded snapshot only when the first routing pass could not
-    /// resolve the request. Screen text remains evidence, never authority.
+    /// resolve the request. An active live feed supplies its current frame;
+    /// it does not fall back to a one-shot capture while that feed is running.
+    /// Screen text remains evidence, never authority.
     private func currentRoutingContext() async -> String {
         guard includeScreen, useScreen, let pid = lastPID, Access.screen.granted else { return "" }
+        let title = useAccessibility && Access.canControl(pid) ?
+            Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+        let live = windowFeed != nil ? liveScreen.currentObservation(pid: pid, title: title) : nil
+        if windowFeed != nil && live == nil { return "" }
         do {
             let context = try await Desktop.collect(pid: pid, withVision: false, includeScreen: true,
-                                                    allowScreen: true, allowAX: useAccessibility)
+                                                    allowScreen: true, allowAX: useAccessibility,
+                                                    liveObservation: live)
             return String(context.text.prefix(4000))
         } catch {
             return ""
@@ -1161,7 +1415,7 @@ import SlipstreamCore
         try Task.checkCancellation()
         var liveObservation: ScreenObservation?
         if let contextRevision, contextRevision.screenFrameID != nil {
-            liveObservation = liveScreen.currentObservation(pid: target.pid,
+            liveObservation = liveScreen.settledObservation(pid: target.pid,
                 title: Desktop.string(target.window, kAXTitleAttribute))
         }
         let before = try await Desktop.collect(pid: target.pid, withVision: false, includeScreen: true,
@@ -1199,7 +1453,7 @@ import SlipstreamCore
             // current revision before allowing the native action to proceed.
             var currentObservation: ScreenObservation?
             if let contextRevision, contextRevision.screenFrameID != nil {
-                currentObservation = liveScreen.currentObservation(pid: target.pid,
+                currentObservation = liveScreen.settledObservation(pid: target.pid,
                     title: Desktop.string(target.window, kAXTitleAttribute))
             }
             let afterGuide = try await Desktop.collect(pid: target.pid, withVision: false,

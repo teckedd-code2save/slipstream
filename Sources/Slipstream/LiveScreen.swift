@@ -41,7 +41,11 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
     }
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
+    var isActive: Bool { lock.withLock { !cancelled } }
 
+    /// Whether no newer raw frame is waiting. Planning uses the latest completed
+    /// observation; execution can use this stricter check when it needs a
+    /// settled frame for revision validation.
     func isCurrent(_ frameID: UInt64) -> Bool {
         lock.withLock { !cancelled && latestFrameID == frameID }
     }
@@ -90,11 +94,11 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             request.recognitionLevel = .fast
             guard (try? VNImageRequestHandler(cgImage: frame).perform([request])) != nil else { continue }
             let ocr = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-            // If a newer frame arrived during OCR, discard this result rather
-            // than publishing stale realtime context. The UI delivery path
-            // checks the same sequence again before updating latest.
-            let shouldDeliver = lock.withLock { !cancelled && latestFrameID == pending.id }
-            guard shouldDeliver else { continue }
+            // Publish each completed OCR result in processing order. A newer
+            // raw frame may be pending, but it must not erase the last completed
+            // context or starve the stream; LiveScreen rejects out-of-order UI
+            // delivery and the next pending frame is processed immediately.
+            guard !isCancelled else { return }
             let png = vision ? NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]) : nil
             let contentHash = makeContentHash(png, ocr: ocr)
             deliver(ScreenObservation(pid: pid, title: title, text: String(ocr.prefix(6000)), image: png, capturedAt: Date(), streamID: streamID, frameID: pending.id, contentHash: contentHash))
@@ -152,8 +156,9 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
             config.queueDepth = 3
             let feed = ScreenOutput(pid: pid, title: title, vision: vision, streamID: id) { [weak self] observation in
                 Task { @MainActor in
-                    guard let self, self.token == id,
-                          self.output?.isCurrent(observation.frameID) == true else { return }
+                    guard let self, self.token == id, self.output?.isActive == true else { return }
+                    if let latest = self.latest, latest.streamID == id,
+                       observation.frameID <= latest.frameID { return }
                     self.latest = observation
                     self.onObservation?(observation)
                 }
@@ -171,18 +176,32 @@ private final class ScreenOutput: NSObject, SCStreamOutput {
         }
     }
 
-    /// Returns the current stream observation without applying the freshness
-    /// window. Execution uses this to detect a changed frame, not to reuse an
-    /// old OCR result as new context.
+    /// The latest completed observation for this exact window. Completed OCR is
+    /// published in order, so a pending raw frame does not erase valid context.
+    /// No wall-clock freshness cutoff is applied to an active stream.
     func currentObservation(pid: pid_t, title: String) -> ScreenObservation? {
-        guard let latest, output?.isCurrent(latest.frameID) == true,
+        guard let latest, output?.isActive == true,
               latest.pid == pid, latest.title == title else { return nil }
         return latest
     }
 
-    func observation(pid: pid_t, title: String) -> ScreenObservation? {
+    /// A stricter observation for execution revalidation: no newer raw frame
+    /// may be waiting. This does not affect planning or static-screen context.
+    func settledObservation(pid: pid_t, title: String) -> ScreenObservation? {
         guard let latest = currentObservation(pid: pid, title: title),
-              Date().timeIntervalSince(latest.capturedAt) <= 2 else { return nil }
+              output?.isCurrent(latest.frameID) == true else { return nil }
+        return latest
+    }
+
+    func observation(pid: pid_t, title: String) -> ScreenObservation? {
+        currentObservation(pid: pid, title: title)
+    }
+
+    /// The newest processed observation for the current app, independent of
+    /// its title. A static window does not need a new frame to remain current:
+    /// stream and frame identity, rather than wall-clock age, define currency.
+    func currentObservation(pid: pid_t) -> ScreenObservation? {
+        guard let latest, output?.isActive == true, latest.pid == pid else { return nil }
         return latest
     }
 

@@ -45,10 +45,15 @@ import SlipstreamCore
             let hasError = error != nil
             Task { @MainActor in
                 guard let self, self.token == current else { return }
-                if let partial { self.latest = partial; onPartial(partial) }
+                if let partial {
+                    self.latest = partial
+                    // Partials are revision updates for the streaming planner.
+                    // The final callback is handled separately by the session.
+                    if !isFinal { onPartial(partial) }
+                }
                 if isFinal { self.final = true }
                 // A final result accompanied by an error is not a valid
-                // utterance. Never submit a partial hypothesis as a command.
+                // utterance. Partial hypotheses remain intent revisions only.
                 if hasError { self.failed = true }
             }
         }

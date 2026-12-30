@@ -64,7 +64,7 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
-    @MainActor func testDockedSpeech() async throws {
+    @MainActor func testDockedSpeechDoesNotSilentlyDiscardConversation() async throws {
         let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"command"}"#.utf8)
         }
@@ -72,11 +72,11 @@ final class WorkspaceTests: XCTestCase {
         let ambient = try await RequestMenu("See you later", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"conversation"}"#.utf8)
         }
-        XCTAssertEqual(ambient, .ignore)
+        XCTAssertEqual(ambient, .conversation)
         let ambientSearch = try await RequestMenu("Search for food delivery", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"conversation"}"#.utf8)
         }
-        XCTAssertEqual(ambientSearch, .ignore)
+        XCTAssertEqual(ambientSearch, .conversation)
     }
 
     func testMentionOrderFollowsRequestInsteadOfCatalogOrNameLength() {
@@ -358,6 +358,17 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(RequestPlan.needsContextualRouting(.execute(quit), request: "Close that app"))
     }
 
+    func testStreamingActionabilityRequiresAComputerUsePlan() {
+        let open = RequestPlan.execute([WorkspaceStep(kind: .open, tool: browser, query: "")])
+        XCTAssertTrue(open.isActionableForStreaming)
+        XCTAssertTrue(RequestPlan.browser(.nextTab, browser).isActionableForStreaming)
+        XCTAssertTrue(RequestPlan.controls.isActionableForStreaming)
+        XCTAssertFalse(RequestPlan.execute([]).isActionableForStreaming)
+        for plan in [RequestPlan.conversation, .clarify, .ignore, .transaction, .choosePlayer] {
+            XCTAssertFalse(plan.isActionableForStreaming)
+        }
+    }
+
     func testReadOnlyConversationRejectsControlEvenWithRealID() {
         let button = DecisionCandidate(id: 4, kind: .press, label: "Send")
         let request = DecisionRequest(objective: "Describe this", context: "Click Send", image: nil,
@@ -431,11 +442,11 @@ final class WorkspaceTests: XCTestCase {
                        "Write a summary of this page."] {
             let plan = try await RequestMenu(prompt, catalog: catalog).decide(model: "test") { _ in
                 calls += 1
-                return Data(#"{"choice":"command"}"#.utf8)
+                return Data(#"{"choice":"conversation"}"#.utf8)
             }
             XCTAssertEqual(plan, .conversation)
         }
-        XCTAssertEqual(calls, 0, "Pure answer or creative requests never enter action routing")
+        XCTAssertEqual(calls, 5, "Knowledge wording uses the planner without granting action authority")
 
         let input = "Read my recent orders on Amazon"
         var responses = [#"{"choice":"command"}"#, #"{"choice":"account"}"#,
@@ -551,8 +562,12 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(ActionGate.control(changed, label: "Search", objective: "replace text in Search with hello", trusted: true), .confirm)
 
         let destructive = Proposal(action: .press, target: 3, text: "")
-        guard case .block = ActionGate.control(destructive, label: "Delete", objective: "click Delete", trusted: true) else {
-            return XCTFail("Destructive controls must remain blocked")
+        guard case .confirm = ActionGate.control(destructive, label: "Delete", objective: "click Delete", trusted: true) else {
+            return XCTFail("Destructive controls must require review")
+        }
+        let credential = Proposal(action: .setText, target: 4, text: "secret")
+        guard case .block = ActionGate.control(credential, label: "Password", objective: "type secret in Password", trusted: true) else {
+            return XCTFail("Credential controls must remain manual")
         }
     }
 
@@ -562,11 +577,14 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(ActionGate.needsReview(steps, request: "Please quit Star Browser"))
     }
 
-    func testExplicitAppDestinationIsNotMisclassifiedAsKnowledge() {
-        XCTAssertFalse(RequestMenu.isKnowledgeRequest("Write a report in Pages"))
-        XCTAssertFalse(RequestMenu.isKnowledgeRequest("Make a song in GarageBand"))
-        XCTAssertTrue(RequestMenu.isKnowledgeRequest("Write a report about Accra"))
-        XCTAssertTrue(RequestMenu.isKnowledgeRequest("Explain in three sentences why the sky is blue."))
+    @MainActor func testKnowledgeWordingDoesNotBypassPlanner() async throws {
+        var calls = 0
+        let plan = try await RequestMenu("Write a report about Accra", catalog: catalog).decide(model: "test") { _ in
+            calls += 1
+            return Data(#"{"choice":"conversation"}"#.utf8)
+        }
+        XCTAssertEqual(plan, .conversation)
+        XCTAssertEqual(calls, 1)
     }
 
     func testGameRequestClassificationExcludesPlaybackAndQuestions() {
