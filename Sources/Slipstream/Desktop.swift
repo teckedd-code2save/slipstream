@@ -451,8 +451,10 @@ enum Desktop {
         if screenAllowed {
             do {
                 try Task.checkCancellation()
-                if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
-                   Date().timeIntervalSince(liveObservation.capturedAt) <= 2 {
+                // LiveScreen supplies only its current stream observation.
+                // Do not age out a static window's latest frame: continuous
+                // capture keeps that observation current even without changes.
+                if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle {
                     rows.append("OCR: \(liveObservation.text)")
                     return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil,
                                           revision: ContextRevision(screenFrameID: revisionFrameID, accessibilitySignature: accessibilitySignature, screenStreamID: revisionStreamID))

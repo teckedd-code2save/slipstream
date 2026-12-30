@@ -74,7 +74,7 @@ struct BubbleView: View {
                 let hint = state.activeListening ? "Ask Slippy" : "Type a request"
                 TextField(hint, text: Binding(get: { state.prompt }, set: { state.setPrompt($0) }))
                     .textFieldStyle(.plain).font(.system(size: 15))
-                    .focused($focused).onSubmit { state.submit() }
+                    .focused($focused).onSubmit { state.submitManual() }
             } else {
                 Text(state.phase == "approval" ? "Review action" : (state.routingStatus.isEmpty ? "Working…" : state.routingStatus))
                     .font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
@@ -88,7 +88,7 @@ struct BubbleView: View {
                     .buttonStyle(.plain).accessibilityLabel("Cancel task")
             } else if state.phase == "idle" &&
                 (!BubbleSubmission.isEmpty(state.prompt) || !BubbleSubmission.isEmpty(state.activeTranscript)) {
-                Button { state.submit() } label: {
+                Button { state.submitManual() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(lavender)
                 }.buttonStyle(.plain).help("Submit request or transcription").accessibilityLabel("Submit")
             } else if state.activeListening && state.prompt.isEmpty {

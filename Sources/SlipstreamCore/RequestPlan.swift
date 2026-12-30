@@ -12,6 +12,18 @@ public enum RequestPlan: Equatable, Sendable {
     case choosePlayer
     case ignore, conversation, controls, clarify, transaction, execute([WorkspaceStep])
 
+    /// A streaming revision may start work only when the planner has produced
+    /// an actionable computer-use plan. Conversation, clarification, and
+    /// transaction labels remain pending until more context or end-of-turn.
+    public var isActionableForStreaming: Bool {
+        switch self {
+        case .execute(let steps): return !steps.isEmpty
+        case .browser(_, _): return true
+        case .controls: return true
+        default: return false
+        }
+    }
+
     /// Whether an explicit reservation request may use the booking path. This
     /// is intentionally narrower than the model's general transaction label:
     /// purchases and payments keep their existing confirmation behavior.
@@ -61,6 +73,17 @@ public enum RequestPlan: Equatable, Sendable {
         default:
             return false
         }
+    }
+}
+
+/// A plan and the immutable inventory used to produce it. Streaming can reuse
+/// this result instead of running discovery and inference a second time.
+public struct PreparedRequestPlan: Sendable {
+    public let plan: RequestPlan
+    public let catalog: ToolCatalog
+    public init(plan: RequestPlan, catalog: ToolCatalog) {
+        self.plan = plan
+        self.catalog = catalog
     }
 }
 
@@ -143,10 +166,6 @@ public struct RequestMenu: Sendable {
         // Literal search/playback requests need no inference. Resolving them
         // through the same binder keeps destinations and queries validated.
         if !docked, let literal = literalPlan() { return literal }
-        // High-confidence answer/creative tasks never reach action routing,
-        // even if a small model misreads "write" or "translate" as a command.
-        if RequestMenu.isKnowledgeRequest(input) { return .conversation }
-
         func choose(_ prompt: String, from labels: [String], examples: [(String, String)] = [],
                     details: String = "") async throws -> String? {
             try Task.checkCancellation()
@@ -178,9 +197,9 @@ public struct RequestMenu: Sendable {
 
         let decision = try await choose("""
             Classify the sentence. A command asks to operate an app, computer or website, or to search, play, order, buy, pay or book something.
-            Requests for information, explanations, math, translations, code, prose, lists, summaries, jokes or advice are conversation, even when worded as "write", "list", "name", "tell" or "translate".
-            Requests for instructions on how to do something are questions, even if they name an action and app. A prohibition tells someone NOT to do something.
-            Use conversation for anything else.
+            Requests for information, explanations, math, translations, code, prose, lists, summaries, jokes or advice are conversation when no desktop operation is requested.
+            An explicit request to use an app or perform a computer action is a command even when it involves writing, translating, code, prose, lists or summaries. Requests for instructions on how to do something are questions, even if they name an action and app. A prohibition tells someone NOT to do something.
+            Use conversation only when there is no desktop operation to perform.
             """, from: ["command", "question", "prohibition", "conversation"], examples: [
                 ("How do I uninstall an application?", "question"),
                 ("Don't launch the editor", "prohibition"),
@@ -209,7 +228,8 @@ public struct RequestMenu: Sendable {
                 ("Send a WhatsApp message to my mum saying I will be late", "command"),
                 ("What's the weather in Accra today?", "question")
             ])
-        if docked && decision != "command" && decision != "question" { return .ignore }
+        // Addressing and wake-phrase policy are enforced before routing in
+        // AssistantState. Do not silently discard docked conversation here.
         guard decision == "command" else { return .conversation }
 
         // A plan must cover the destination as well as its handler. Present
@@ -248,10 +268,9 @@ public struct RequestMenu: Sendable {
                 else { return nil }
             return key
         }
-        if exact.count == 1, let key = exact.first, let step = options[key] {
-            if step.kind == .quit || step.kind == .hide {
-                guard !ActionGate.needsReview([step], request: input) else { return .conversation }
-            }
+        if exact.count == 1, let key = exact.first {
+            // Keep review-worthy quit/hide plans bound. ActionGate, rather
+            // than a conversation keyword fallback, decides whether to confirm.
             return try resolve([Selection(action: key)])
         }
 
@@ -451,10 +470,8 @@ public struct RequestMenu: Sendable {
             choice = chosen
         }
         let selected = labels[choice] ?? choice
-        if let step = options[selected], step.kind == .quit || step.kind == .hide {
-            // A name inside a question or discussion is never enough to dismiss an app.
-            guard !ActionGate.needsReview([step], request: input) else { return .conversation }
-        }
+        // A selected quit/hide step remains a plan even when its authority is
+        // ambiguous; the execution gate will require explicit review.
         if multiple && selected == combined {
             return try resolve(group.map { Selection(action: $0) })
         }
@@ -559,29 +576,6 @@ public struct RequestMenu: Sendable {
             plan.append(PlannedStep(kind: step.kind, toolID: step.tool.id, query: query, destination: step.destination))
         }
         return .execute(try catalog.bind(plan))
-    }
-
-    public static func isKnowledgeRequest(_ input: String) -> Bool {
-        let words = RequestWords.tokens(input)
-        guard let first = words.first else { return false }
-        let direct: Set<String> = ["translate", "explain", "define", "summarize", "summarise", "calculate", "compute"]
-        if direct.contains(first) { return true }
-        // A destination preposition can name an app ("write a report in
-        // Pages"). Let routing inspect the inventory instead of incorrectly
-        // turning an explicit app task into a pure conversation request.
-        if words.contains(where: { ["in", "on", "using", "with", "at"].contains($0) }) {
-            return false
-        }
-        if ["write", "draft", "compose", "create", "make"].contains(first) {
-            let outputs: Set<String> = ["function", "code", "program", "script", "haiku", "poem", "story",
-                                        "essay", "joke", "python", "javascript", "swift", "sql", "regex",
-                                        "algorithm", "sentence", "paragraph", "summary", "translation",
-                                        "explanation", "letter", "outline", "report", "review", "lyrics",
-                                        "song", "caption", "tweet"]
-            let artifacts: Set<String> = ["email", "mail", "message", "file", "folder", "document", "note", "calendar"]
-            return words.contains(where: outputs.contains) && !words.contains(where: artifacts.contains)
-        }
-        return false
     }
 
     /// A proposed service must be named in the request. Syntactic validity

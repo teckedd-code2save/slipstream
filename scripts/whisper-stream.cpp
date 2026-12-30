@@ -49,13 +49,19 @@ void capture() {
             voiced = sent = 0;
             if (pcm.size() > 4800) pcm.erase(pcm.begin(), pcm.end()-4800);
         }
-        if (pcm.size() > 24*16000) { pcm.clear(); voiced = silence = sent = 0; continue; }
+        if (pcm.size() > 24*16000) {
+            // Bound memory without erasing the turn. Duration alone is not an
+            // end-of-speech signal and must never discard a valid utterance.
+            pcm.erase(pcm.begin(), pcm.end()-24000);
+            sent = 0;
+        }
         if (voiced < 2400) continue;
         // A slightly longer hangover avoids cutting off commands at natural
         // pauses while still bounding the time before a final transcription.
         bool final = silence >= 19200;
-        bool extend = !final && pcm.size() >= 16*16000;
-        if (!final && !extend && int(pcm.size()) - sent < 11200) continue;
+        int newSamples = int(pcm.size()) - sent;
+        bool extend = !final && pcm.size() >= 16*16000 && newSamples >= 16000;
+        if (!final && newSamples < (extend ? 16000 : 11200)) continue;
         {
             std::lock_guard<std::mutex> guard(lock);
             if (!pending.empty() && pending.back().kind == 'P') pending.pop_back();
@@ -65,7 +71,6 @@ void capture() {
         ready.notify_one();
         sent = int(pcm.size());
         if (final) { pcm.clear(); voiced = silence = sent = 0; }
-        else if (extend) { pcm.erase(pcm.begin(), pcm.end()-24000); sent = 24000; voiced = 2400; }
     }
     { std::lock_guard<std::mutex> guard(lock); done = true; }
     ready.notify_one();
