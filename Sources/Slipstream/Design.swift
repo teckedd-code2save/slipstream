@@ -71,16 +71,6 @@ struct LineRow<Content: View>: View {
 }
 @MainActor struct PermissionRows: View {
     @ObservedObject var state: AssistantState
-    private func status(_ access: Access) -> String {
-        if !state.permissionEnabled(access) { return "Disabled" }
-        if access == .accessibility && Access.scoped {
-            if Access.systemControl { return "All apps" }
-            return state.grantedAccess.contains(access) ? "Per app" : "Access needed"
-        }
-        if access == .screen && Access.screen.granted && !Access.screenCaptureAllowed { return "Capture unavailable" }
-        if state.grantedAccess.contains(access) { return "Allowed" }
-        return "Access needed"
-    }
     private func detail(_ access: Access) -> String {
         if access == .accessibility && Access.scoped && Access.systemControl { return "System & App Protection Override" }
         if access == .accessibility && Access.scoped, let pid = state.permissionTarget,
@@ -98,16 +88,12 @@ struct LineRow<Content: View>: View {
                     Text(detail(access)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(status(access)).font(.caption).foregroundStyle(.secondary)
-                if state.grantedAccess.contains(access) {
-                    Toggle(access.title, isOn: Binding(get: { state.permissionEnabled(access) },
-                        set: { state.setPermission(access, enabled: $0) }))
-                        .labelsHidden().toggleStyle(.switch).tint(lavender)
-                } else {
-                    Button("Grant") { state.setPermission(access, enabled: true) }.controlSize(.small)
-                        .disabled(state.requestingAccess != nil)
-                    Button("Settings") { state.openPrivacy(access) }.controlSize(.small)
-                }
+                Toggle(access.title, isOn: Binding(
+                    get: { state.permissionToggle(access) },
+                    set: { state.setPermission(access, enabled: $0) }
+                ))
+                .labelsHidden().toggleStyle(.switch).tint(lavender)
+                .disabled(state.requestingAccess != nil)
             }.padding(.vertical, 6)
             if access != .accessibility { Divider() }
         }

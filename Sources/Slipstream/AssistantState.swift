@@ -106,15 +106,16 @@ import SlipstreamCore
 
     func samplePermission(_ access: Access) -> Bool {
         if access == .accessibility { resolvePermissionTarget() }
-        // Screen Recording can be enabled in System Settings while this copy's
-        // capture attempt is still denied. The settings guide must not treat the
-        // raw OS toggle as a successful capture and close itself prematurely.
-        let allowed = (access == .screen ? Access.screenCaptureAllowed : access.granted) ||
-            (access == .accessibility && Access.canControl(permissionTarget))
+        // Keep the published permission state tied to the OS grant so the
+        // toggle does not remain off after the user grants Screen Recording.
+        // The guide still waits for a real capture validation before calling
+        // screen capture successful; a raw toggle is not capture evidence.
+        let granted = access == .screen ? Access.screen.granted : access.granted
+        let allowed = granted || (access == .accessibility && Access.canControl(permissionTarget))
         if grantedAccess.contains(access) != allowed {
             if allowed { grantedAccess.insert(access) } else { grantedAccess.remove(access) }
         }
-        return allowed
+        return access == .screen ? Access.screenCaptureAllowed : allowed
     }
 
     func openPrivacy(_ access: Access) {
@@ -150,7 +151,7 @@ import SlipstreamCore
     private func updateAccess() {
         resolvePermissionTarget()
         var current = Set(Access.allCases.filter { access in
-            access == .screen ? Access.screenCaptureAllowed : access.granted
+            access == .screen ? Access.screen.granted : access.granted
         })
         if Access.canControl(permissionTarget) { current.insert(.accessibility) }
         if current != grantedAccess { grantedAccess = current }
@@ -183,6 +184,8 @@ import SlipstreamCore
     @Published var pendingSteps: [WorkspaceStep] = []
     @Published var runningWorkspace = false
     @Published var routingStatus = ""
+    @Published var pointerLocation: String?
+    @Published var diagnostic: String?
     private var windowFeed: Task<Void, Never>?
     private var screenContextTask: Task<Void, Never>?
     private var screenContextRequest = UUID()
@@ -427,12 +430,31 @@ import SlipstreamCore
         useScreen = defaults.object(forKey:"useScreen") as? Bool ?? true
         useAccessibility = defaults.object(forKey:"useAccessibility") as? Bool ?? true
         includeScreen = WindowContextPreference.read(defaults)
+        pointerGuide.onLocation = { [weak self] point in
+            self?.pointerLocation = point.map { Self.pointerText($0) }
+        }
     }
     func applyAppearance() {
         NSApp.appearance = appearance == "System" ? nil : NSAppearance(named: appearance == "Dark" ? .darkAqua : .aqua)
     }
     func permissionEnabled(_ access: Access) -> Bool {
         switch access { case .microphone: return useMicrophone; case .screen: return useScreen; case .accessibility: return useAccessibility }
+    }
+    func permissionToggle(_ access: Access) -> Bool {
+        permissionEnabled(access) && grantedAccess.contains(access)
+    }
+    private static func pointerText(_ point: CGPoint) -> String {
+        String(format: "x %.0f, y %.0f", Double(point.x), Double(point.y))
+    }
+    private func recordFailure(stage: String, error: Error) {
+        var details = "Stage: \(stage)\n\(error.localizedDescription)"
+        if let captureFailure = Access.captureFailure, !details.contains(captureFailure) {
+            details += "\nScreen capture: \(captureFailure)"
+        }
+        if let location = CGEvent(source: nil)?.location {
+            details += "\nCursor: \(Self.pointerText(location))"
+        }
+        diagnostic = details
     }
     func setPermission(_ access: Access, enabled: Bool) {
         switch access { case .microphone: useMicrophone = enabled; case .screen: useScreen = enabled; case .accessibility: useAccessibility = enabled }
@@ -444,7 +466,8 @@ import SlipstreamCore
                 // capture validation. Arm exactly one explicit retry; do not
                 // let the raw preflight value close the guide as a success.
                 Access.requestScreenCaptureProbe()
-                refreshAccess(after: access)
+                updateAccess()
+                retryScreenCapture()
                 return
             }
             // Enabling a permission from the UI is explicit user intent. It may
@@ -463,6 +486,24 @@ import SlipstreamCore
                 refreshAccess(after: access)
                 if access == .microphone && Access.microphone.granted { startLaunchListening() }
             }
+        }
+    }
+    private func retryScreenCapture() {
+        guard let pid = lastPID, pid != ProcessInfo.processInfo.processIdentifier else { return }
+        let token = generation
+        Task { [weak self] in
+            guard let self, self.generation == token else { return }
+            do {
+                _ = try await Desktop.collect(pid: pid, withVision: false, includeScreen: true,
+                                              allowScreen: true, allowAX: Access.canControl(pid), probeScreen: true)
+                guard self.generation == token else { return }
+                if let failure = Access.captureFailure {
+                    self.recordFailure(stage: "Screen capture", error: RuntimeError.message(failure))
+                }
+            } catch {
+                if self.generation == token { self.recordFailure(stage: "Screen capture", error: error) }
+            }
+            if self.generation == token { self.refreshAccess(after: .screen) }
         }
     }
     func setLogin(_ value: Bool) {
@@ -879,6 +920,7 @@ import SlipstreamCore
             return
         }
         submissionError = ""
+        diagnostic = nil
         stopProactiveVision()
         pointerGuide.cancel()
         bookingRequest = false
@@ -1030,7 +1072,11 @@ import SlipstreamCore
                 routingStatus = controlAccess ? "Checking controls" : "Thinking"
                 try await proposeNext(token: token)
             } catch {
-                if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil }
+                if generation == token && !Task.isCancelled {
+                    recordFailure(stage: routingStatus.isEmpty ? "Request" : routingStatus, error: error)
+                    response = error.localizedDescription
+                    execution = nil
+                }
             }
         }
     }
@@ -1156,6 +1202,7 @@ import SlipstreamCore
     }
     private func finishWork(_ token: UUID) {
         if generation == token {
+            pointerGuide.hide()
             work = nil; routingStatus = ""
             if phase != "approval" {
                 phase = "idle"; contextualRequest = false
@@ -1202,6 +1249,9 @@ import SlipstreamCore
                 ctx = try await Desktop.collect(pid: pid, withVision: profile.vision, includeScreen: true,
                                                   allowScreen: useScreen, allowAX: useAccessibility,
                                                   liveObservation: liveScreen.observation(pid: pid, title: title))
+                if ctx.text.contains("Window capture unavailable"), let failure = Access.captureFailure {
+                    recordFailure(stage: "Screen capture", error: RuntimeError.message(failure))
+                }
             }
         }
         try Task.checkCancellation()
@@ -1422,7 +1472,13 @@ import SlipstreamCore
             work = Task {
                 defer { finishWork(token) }
                 do { try await runWorkspace(steps, inferred: inferred, approved: true, token: token) }
-                catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+                catch {
+                    if generation == token && !Task.isCancelled {
+                        recordFailure(stage: "Workspace action", error: error)
+                        response = error.localizedDescription
+                        execution = nil
+                    }
+                }
             }
             return
         }
@@ -1433,7 +1489,13 @@ import SlipstreamCore
             work = Task {
                 defer { finishWork(token) }
                 do { try await executeVisualGame(visual, token: token) }
-                catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+                catch {
+                    if generation == token && !Task.isCancelled {
+                        recordFailure(stage: "Screen action", error: error)
+                        response = error.localizedDescription
+                        execution = nil
+                    }
+                }
             }
             return
         }
@@ -1445,7 +1507,13 @@ import SlipstreamCore
         work = Task {
             defer { finishWork(token) }
             do { try await executeControl(p, target: target, token: token, contextRevision: contextRevision, requireSameScreenFrame: true) }
-            catch { if generation == token && !Task.isCancelled { response = error.localizedDescription; execution = nil } }
+            catch {
+                if generation == token && !Task.isCancelled {
+                    recordFailure(stage: "Control action", error: error)
+                    response = error.localizedDescription
+                    execution = nil
+                }
+            }
         }
     }
     private func executeControl(_ p: Proposal, target: DesktopTarget, token: UUID,
@@ -1562,6 +1630,8 @@ import SlipstreamCore
         generation = UUID(); controlAccess = false; contextualRequest = false; bookingRequest = false; gameRequest = false; bookingDetails = []; pendingSteps = []; runningWorkspace = false; routingStatus = ""; liveScreen.stop(); perception?.cancel(); perception = nil; work?.cancel(); work = nil; execution = nil; taskPID = nil
         pending = nil; pendingTarget = nil; pendingContextRevision = nil; pendingVisualGame = nil; phase = "idle"
         submissionError = ""
+        diagnostic = nil
+        pointerLocation = nil
     }
     func close() { stopActiveListening(); cancel(); memory.clear(); installTask?.cancel(); runtime.stop() }
 }
