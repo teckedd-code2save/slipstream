@@ -178,8 +178,26 @@ struct BubbleView: View {
         }
     }
 
+    @ViewBuilder private var pointerStatus: some View {
+        if let pointerLocation = state.pointerLocation {
+            Text("Slippy pointer · \(pointerLocation)").font(.caption2).foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+        }
+    }
+
+    @ViewBuilder private var failureDetails: some View {
+        if let diagnostic = state.diagnostic {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Failure details").font(.caption).fontWeight(.semibold)
+                Text(diagnostic).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 5) { pill; transcription; details; submissionMessage }
+        VStack(spacing: 5) { pill; transcription; pointerStatus; details; failureDetails; submissionMessage }
             .environment(\.colorScheme, .dark)
             .fixedSize(horizontal: false, vertical: true)
             .padding(4)

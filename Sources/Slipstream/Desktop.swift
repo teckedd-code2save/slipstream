@@ -59,6 +59,8 @@ enum Access: String, CaseIterable, Identifiable {
     @MainActor private static var screenCaptureRetryAfter: Date?
     @MainActor private static var lastScreenPreflight: Bool?
     @MainActor private static var screenRevocationPending = false
+    @MainActor private static var lastCaptureFailure: String?
+    @MainActor static var captureFailure: String? { lastCaptureFailure }
 
     /// Read preflight without prompting. A false reading only revokes the
     /// process-local validation after it has remained off; a transient false
@@ -116,6 +118,7 @@ enum Access: String, CaseIterable, Identifiable {
     /// real capture succeeds; a fresh OS grant has separate transition handling.
     @MainActor static func requestScreenCaptureProbe() {
         screenConsent.retry()
+        lastCaptureFailure = nil
         screenCaptureProbePending = true
         screenCaptureRetryAfter = nil
     }
@@ -135,6 +138,7 @@ enum Access: String, CaseIterable, Identifiable {
     }
     @MainActor static func endScreenCapture() { screenCaptureStarting = false }
     @MainActor static func screenCaptureSucceeded() {
+        lastCaptureFailure = nil
         screenCaptureVerified = true
         screenCaptureValidationRequired = false
         screenCaptureProbePending = false
@@ -149,6 +153,7 @@ enum Access: String, CaseIterable, Identifiable {
         // nothing about OS consent. Do not exclude them from the wrapper, but
         // do not let them rewrite the process-wide permission state here.
         screenCaptureProbePending = false
+        lastCaptureFailure = String(error.localizedDescription.prefix(500))
         if error is RuntimeError {
             screenCaptureRetryAfter = Date().addingTimeInterval(2)
             return

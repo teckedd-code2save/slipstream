@@ -14,9 +14,17 @@ func isSyntheticPointerEvent(_ event: NSEvent) -> Bool {
 /// the separate reviewed visual-game path uses `click` after a successful glide.
 @MainActor final class PointerGuide {
     private var generation = UUID()
+    private let overlay = SlippyPointerOverlay()
+    var onLocation: ((CGPoint?) -> Void)?
 
     func cancel() {
         generation = UUID()
+        hide()
+    }
+
+    func hide() {
+        overlay.hide()
+        onLocation?(nil)
     }
 
     /// Glide to a point while the caller's task and target remain current.
@@ -33,6 +41,8 @@ func isSyntheticPointerEvent(_ event: NSEvent) -> Bool {
         let id = UUID()
         generation = id
         guard let from = CGEvent(source: nil)?.location else { return false }
+        overlay.show(at: from)
+        onLocation?(from)
         let distance = hypot(Double(point.x - from.x), Double(point.y - from.y))
         let steps = distance < 4 ? 1 : 6
         let source = CGEventSource(stateID: .privateState)
@@ -57,12 +67,16 @@ func isSyntheticPointerEvent(_ event: NSEvent) -> Bool {
             // from physical mouse takeover. The event itself remains visible.
             event.setIntegerValueField(.eventSourceUserData, value: pointerEventTag)
             event.post(tap: .cghidEventTap)
+            overlay.show(at: next)
+            onLocation?(next)
             if step < steps { try await Task.sleep(nanoseconds: 20_000_000) }
         }
         try Task.checkCancellation()
         guard generation == id, isCurrent() else {
             throw RuntimeError.message("The target changed while showing it. No action was taken.")
         }
+        overlay.show(at: point)
+        onLocation?(point)
         return true
     }
 
@@ -76,6 +90,8 @@ func isSyntheticPointerEvent(_ event: NSEvent) -> Bool {
         let id = UUID()
         generation = id
         let source = CGEventSource(stateID: .privateState)
+        overlay.show(at: point)
+        onLocation?(point)
         guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                                  mouseCursorPosition: point, mouseButton: .left),
               let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
