@@ -39,7 +39,7 @@ import CoreGraphics
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
             panel.hidesOnDeactivate = false
-            panel.level = .status
+            panel.level = .floating
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.contentView = PointerView(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
             self.panel = panel
@@ -68,7 +68,7 @@ import CoreGraphics
     private static func appKitPoint(for point: CGPoint) -> NSPoint? {
         guard point.x.isFinite, point.y.isFinite else { return nil }
         for screen in NSScreen.screens {
-            guard let number = screen.deviceDescription["NSScreenNumber"] as? NSNumber else { continue }
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
             let bounds = CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
             guard bounds.width > 0, bounds.height > 0, bounds.contains(point) else { continue }
             let x = screen.frame.minX + (point.x - bounds.minX) * screen.frame.width / bounds.width
