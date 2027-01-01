@@ -415,13 +415,47 @@ public enum SpeechRevision {
         return transcript
     }
 
+    /// The worker emits a complete hypothesis for the current PCM window.
+    /// Normalize its outer whitespace without combining it with an earlier
+    /// hypothesis; the next frame replaces this value for the same turn.
+    public static func latest(_ transcript: String) -> String {
+        transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Return the caption for a final decoder frame, or nil when that frame is
+    /// empty or corrupted. A wake-only prefix is intentionally accepted: it can
+    /// open the panel, while VoiceActivation still prevents it becoming a command.
+    public static func finalCaption(_ transcript: String) -> String? {
+        let revision = latest(transcript)
+        let clean = usable(revision)
+        guard !clean.isEmpty, clean == revision || VoiceActivation.isWakeWord(clean) else { return nil }
+        return clean
+    }
+
+    /// Reconcile genuinely incremental hypotheses. A true suffix/prefix overlap
+    /// can be joined; unrelated chunks are replaced rather than appended. Code
+    /// consuming cumulative full-buffer output should use latest(_:) directly.
     public static func merge(_ prefix: String, _ revision: String) -> String {
-        let a = prefix.split(whereSeparator: \.isWhitespace), b = revision.split(whereSeparator: \.isWhitespace)
+        let current = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let latest = revision.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An empty decoder result is a revision too. In particular, do not
+        // promote an earlier stable prefix to a final utterance.
+        guard !latest.isEmpty else { return "" }
+        guard !current.isEmpty else { return latest }
+        let a = Array(current.split(whereSeparator: \.isWhitespace)), b = Array(latest.split(whereSeparator: \.isWhitespace))
         func key(_ s: Substring) -> String { s.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        func contains(_ container: [Substring], _ fragment: [Substring]) -> Bool {
+            guard !fragment.isEmpty, container.count >= fragment.count else { return false }
+            return container.indices.contains { container[$0...].prefix(fragment.count).map(key) == fragment.map(key) }
+        }
+        // A cumulative hypothesis can grow, shrink, or correct an earlier one.
+        if contains(b, a) || contains(a, b) { return latest }
         for n in stride(from: min(12,a.count,b.count), through: 1, by: -1) where a.suffix(n).map(key) == b.prefix(n).map(key) {
             return (a + Array(b.dropFirst(n))).joined(separator:" ")
         }
-        return (a + b).joined(separator:" ")
+        // With no overlap there is no evidence that these are consecutive
+        // chunks. Replacing is safer than appending unrelated speech.
+        return latest
     }
 }
 
@@ -444,18 +478,54 @@ public enum LaunchListening {
 }
 
 
-/// Pause automatic capture retries on a real denial even if preflight lags behind.
+/// Track the operating-system grant separately from capture retry suppression.
+/// A Screen CaptureKit denial is not proof that the System Settings toggle
+/// changed. Keep the passive grant status accurate while stopping repeated
+/// capture attempts; only an explicit retry or a sustained off/on transition
+/// clears the suppression. Preflight can lag, so one false sample is not enough.
 public struct ScreenConsent: Sendable {
+    private static let disabledGraceInterval: TimeInterval = 1.0
     private var declined = false
-    private var previouslyEnabled = false
+    private var disabledSince: Date?
+    private var lastEnabled: Bool?
     public init() {}
-    public mutating func observe(enabled: Bool) -> Bool {
-        if enabled && !previouslyEnabled { declined = false }
-        previouslyEnabled = enabled
-        return enabled && !declined
+
+    /// Observe the raw OS toggle, not the process-local capture result. The
+    /// returned value is the raw grant; `captureAllowed` is separate.
+    @discardableResult
+    public mutating func observe(enabled: Bool, now: Date = Date()) -> Bool {
+        lastEnabled = enabled
+        if enabled {
+            if declined, let since = disabledSince,
+               now.timeIntervalSince(since) >= Self.disabledGraceInterval {
+                declined = false
+            }
+            disabledSince = nil
+        } else if disabledSince == nil {
+            disabledSince = now
+        }
+        return enabled
     }
-    public mutating func denied() { declined = true }
-    public mutating func retry() { declined = false }
+
+    /// Whether the raw toggle has remained off long enough to distinguish a
+    /// real revocation from a transient preflight reading.
+    public func hasBeenDisabled(now: Date = Date()) -> Bool {
+        guard let disabledSince else { return false }
+        return now.timeIntervalSince(disabledSince) >= Self.disabledGraceInterval
+    }
+
+    public var captureAllowed: Bool { !declined }
+    public mutating func denied(now: Date = Date()) {
+        declined = true
+        // Start a fresh stability window at the denial. In particular, do not
+        // let an old false preflight sample authorize an immediate retry.
+        disabledSince = lastEnabled == false ? now : nil
+    }
+    public mutating func retry() {
+        declined = false
+        // Keep the raw off-period observation. An explicit capture retry is
+        // not a System Settings toggle event and must not rewrite that history.
+    }
 }
 
 /// A Settings visit owns one permission. Opening the pane never implies consent.

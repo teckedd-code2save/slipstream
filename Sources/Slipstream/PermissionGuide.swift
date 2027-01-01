@@ -92,43 +92,29 @@ import SlipstreamCore
     }
 
     private func show(_ access: Access, target: String?, allowed: Bool, destination: PermissionVisit.Destination, recovery: Bool) {
+        let captureUnavailable = access == .screen && Access.screen.granted && !Access.screenCaptureAllowed
+        let permitted = allowed && !captureUnavailable
         let hint: String
         switch access {
         case .microphone: hint = "Turn on Slipstream under Microphone."
-        case .screen: hint = "Enable Slipstream under Screen & System Audio Recording. Reopen if prompted."
+        case .screen:
+            hint = captureUnavailable
+                ? "Screen capture is unavailable to this running copy. Slipstream will not keep requesting access."
+                : "Enable Slipstream under Screen & System Audio Recording."
         case .accessibility where Access.scoped:
             hint = "Select Slipstream and check access for " + (target ?? "the app you want to control") + ". An existing all-apps grant also works."
         case .accessibility: hint = "Enable Slipstream under Accessibility. Use + to add it from Applications if missing."
         }
         let content = HStack(spacing: 12) {
-            Image(systemName: allowed ? "checkmark.circle.fill" : access.icon)
-                .font(.system(size: 18)).foregroundStyle(allowed ? Color.green : lavender)
+            Image(systemName: permitted ? "checkmark.circle.fill" : access.icon)
+                .font(.system(size: 18)).foregroundStyle(permitted ? Color.green : lavender)
             VStack(alignment: .leading, spacing: 4) {
                 Text(access.title).font(.headline)
-                Text(allowed ? "Allowed · Returning to Slipstream" : recovery && access != .microphone
-                     ? "Already enabled? This copy may have a different signing identity or a stale entry. Reinstall or reopen it, then choose Recheck." : hint)
+                Text(permitted ? "Allowed · Returning to Slipstream" : captureUnavailable
+                     ? "Screen capture is unavailable. Automatic retries are paused."
+                     : recovery && access != .microphone
+                        ? "Access is still unavailable. Automatic retries are paused." : hint)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if recovery && !allowed && access != .microphone {
-                    HStack {
-                        Button("Recheck") { [weak self] in self?.state.recheckPermission(access) }.controlSize(.small)
-                        Button("Reopen Slipstream") {
-                            let configuration = NSWorkspace.OpenConfiguration()
-                            configuration.createsNewApplicationInstance = true
-                            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, error in
-                                Task { @MainActor in
-                                    guard error == nil, let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-                                        NSSound.beep()
-                                        return
-                                    }
-                                    NSApp.terminate(nil)
-                                }
-                            }
-                        }
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                        }
-                    }.controlSize(.small)
-                }
             }
             Spacer(minLength: 0)
             Button("Back") { [weak self] in

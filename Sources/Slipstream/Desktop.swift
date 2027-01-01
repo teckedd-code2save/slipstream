@@ -1,11 +1,13 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
-import ScreenCaptureKit
+@preconcurrency import ScreenCaptureKit
 import Vision
 import AVFoundation
 import SlipstreamCore
 import Darwin
+
+struct ScreenCaptureBusy: Error {}
 
 enum Access: String, CaseIterable, Identifiable {
     case microphone, screen, accessibility
@@ -50,9 +52,140 @@ enum Access: String, CaseIterable, Identifiable {
 
     @MainActor static var screenConsent = ScreenConsent()
     @MainActor private static var requestedScreen = false
+    @MainActor private static var screenCaptureStarting = false
+    @MainActor private static var screenCaptureVerified = false
+    @MainActor private static var screenCaptureValidationRequired = false
+    @MainActor private static var screenCaptureProbePending = false
+    @MainActor private static var screenCaptureRetryAfter: Date?
+    @MainActor private static var lastScreenPreflight: Bool?
+    @MainActor private static var screenRevocationPending = false
+
+    /// Read preflight without prompting. A false reading only revokes the
+    /// process-local validation after it has remained off; a transient false
+    /// reading must not restart the same capture/prompt loop.
+    @MainActor private static func screenPreflight() -> Bool {
+        let current = CGPreflightScreenCaptureAccess()
+        let now = Date()
+        let previous = lastScreenPreflight
+        let wasDenied = !screenConsent.captureAllowed
+        let wasDisabled = screenConsent.hasBeenDisabled(now: now)
+        _ = screenConsent.observe(enabled: current, now: now)
+        if (wasDenied && screenConsent.captureAllowed) || (current && wasDisabled && previous == false) {
+            // A sustained off/on transition is a new OS grant, not an
+            // explicit retry. It may validate capture again automatically.
+            screenCaptureValidationRequired = false
+        }
+        if current {
+            screenRevocationPending = false
+        } else if previous == true {
+            screenRevocationPending = true
+        }
+        if !current && screenRevocationPending && screenConsent.hasBeenDisabled(now: now) {
+            screenCaptureVerified = false
+            screenRevocationPending = false
+            requestedScreen = false
+        }
+        lastScreenPreflight = current
+        return current
+    }
+
+    /// The actual passive OS preflight reading, without the process-local
+    /// successful-capture fallback. Request handling uses this to distinguish
+    /// a fresh grant from a retry of an already-enabled toggle.
+    @MainActor static var rawScreenGranted: Bool { screenPreflight() }
+
+    /// Effective capture availability for passive status and automatic work.
+    /// An explicit probe is considered separately by screenCaptureAttemptAllowed.
+    @MainActor static var screenCaptureAllowed: Bool {
+        let raw = screenPreflight()
+        let enabled = raw || screenCaptureVerified
+        return enabled && screenConsent.captureAllowed && !screenCaptureValidationRequired
+    }
+    @MainActor static func screenCaptureAttemptAllowed(probe: Bool = false) -> Bool {
+        // Always sample preflight first: a sustained off/on transition must
+        // clear suppression even when the previous capture was denied.
+        let validated = screenCaptureAllowed
+        let explicit = probe || screenCaptureProbePending
+        let retryReady = explicit || (screenCaptureRetryAfter.map { Date() >= $0 } ?? true)
+        return (screenConsent.captureAllowed || probe) && retryReady && (validated || explicit)
+    }
+
+    /// Explicit user intent may authorize one attempt when preflight is stale.
+    /// The pending flag is consumed by beginScreenCapture, never by a refresh.
+    /// Retrying an already-enabled toggle keeps validation required until a
+    /// real capture succeeds; a fresh OS grant has separate transition handling.
+    @MainActor static func requestScreenCaptureProbe() {
+        screenConsent.retry()
+        screenCaptureProbePending = true
+        screenCaptureRetryAfter = nil
+    }
+    @MainActor static var screenCaptureBackoffActive: Bool {
+        screenCaptureRetryAfter.map { Date() < $0 } ?? false
+    }
+
+    /// Serialize SCShareableContent/SCStream attempts across the live voice
+    /// feed, proactive vision and one-shot request context. Without this, two
+    /// callers can both pass the preflight check and trigger competing sheets.
+    @MainActor static func beginScreenCapture(probe: Bool = false) -> Bool {
+        guard screenCaptureAttemptAllowed(probe: probe), !screenCaptureStarting else { return false }
+        screenCaptureProbePending = false
+        screenCaptureRetryAfter = nil
+        screenCaptureStarting = true
+        return true
+    }
+    @MainActor static func endScreenCapture() { screenCaptureStarting = false }
+    @MainActor static func screenCaptureSucceeded() {
+        screenCaptureVerified = true
+        screenCaptureValidationRequired = false
+        screenCaptureProbePending = false
+        screenCaptureRetryAfter = nil
+        screenRevocationPending = false
+        // A real capture is stronger evidence than a lagging preflight result.
+        screenConsent.retry()
+    }
 
     @MainActor static func captureFailed(_ error: Error) {
-        if (error as NSError).code == SCStreamError.Code.userDeclined.rawValue { screenConsent.denied() }
+        // Local validation failures (for example, an ambiguous window) say
+        // nothing about OS consent. Do not exclude them from the wrapper, but
+        // do not let them rewrite the process-wide permission state here.
+        screenCaptureProbePending = false
+        if error is RuntimeError {
+            screenCaptureRetryAfter = Date().addingTimeInterval(2)
+            return
+        }
+        // Screen CaptureKit can report a refused grant as userDeclined or as
+        // failedToStart/missingEntitlements depending on the macOS version and
+        // whether a request was made first. Pause those permission failures
+        // rather than letting the feed loop present the same prompt repeatedly.
+        let code = (error as NSError).code
+        if code == -3801 || code == -3802 || code == -3803 {
+            screenCaptureVerified = false
+            screenCaptureValidationRequired = true
+            screenCaptureRetryAfter = nil
+            screenConsent.denied()
+        } else {
+            // Other capture failures get a bounded backoff, not a false consent
+            // denial. This also prevents a tight retry loop after a transient
+            // stream/window error while preserving a previous valid grant.
+            screenCaptureRetryAfter = Date().addingTimeInterval(2)
+        }
+    }
+
+    /// Execute one capture attempt without holding the main actor during AX,
+    /// screenshot or OCR work. Every exit releases the shared attempt marker.
+    static func withScreenCaptureAttempt<T>(probe: Bool = false, _ body: () async throws -> T) async throws -> T {
+        guard await beginScreenCapture(probe: probe) else { throw ScreenCaptureBusy() }
+        do {
+            let result = try await body()
+            await endScreenCapture()
+            return result
+        } catch {
+            if !(error is CancellationError), !(error is ScreenCaptureBusy) {
+                await captureFailed(error)
+            }
+            await endScreenCapture()
+            throw error
+        }
     }
 
     var title: String { switch self { case .microphone: return "Microphone"; case .screen: return "Screen recording"; case .accessibility: return Self.scoped ? "App control" : "Accessibility" } }
@@ -61,24 +194,51 @@ enum Access: String, CaseIterable, Identifiable {
     @MainActor var granted: Bool {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        case .screen: return Self.screenConsent.observe(enabled: CGPreflightScreenCaptureAccess())
+        case .screen:
+            // Permission presence for the settings UI. Use rawScreenGranted
+            // when the actual OS toggle matters; the successful-capture
+            // fallback merely avoids a stale-preflight status flicker.
+            return Self.screenPreflight() || Self.screenCaptureVerified
         case .accessibility: return Self.systemControl
         }
     }
     @MainActor func request(target: pid_t? = nil) async {
-        guard !granted else { return }
+        // If the OS grant is on but capture was denied, an explicit Grant is
+        // still the user's opportunity to retry that capture.
+        let rawGranted = self == .screen ? Self.rawScreenGranted : granted
+        guard !rawGranted || (self == .screen && !Self.screenCaptureAllowed) else { return }
         switch self {
         case .microphone:
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
             else { openSettings() }
         case .screen:
+            if Self.rawScreenGranted {
+                // The OS toggle is already present, but a previous capture may
+                // have failed. Arm one fresh attempt without calling the
+                // permission API again or claiming that capture succeeded.
+                Self.requestScreenCaptureProbe()
+                return
+            }
             Self.screenConsent.retry()
-            if granted { return }
+            Self.screenCaptureRetryAfter = nil
+            var requestReturned = false
             if !Self.requestedScreen {
                 Self.requestedScreen = true
-                if CGRequestScreenCaptureAccess() { return }
+                requestReturned = CGRequestScreenCaptureAccess()
             }
-            if !granted { openSettings() }
+            // A request can return before preflight observes the grant. Keep
+            // one explicit probe, but never turn that return value into a
+            // second competing permission request.
+            if Self.rawScreenGranted || requestReturned {
+                // The request return value can itself be stale. It authorizes
+                // one probe, but does not erase a previous capture-validation
+                // failure; only a real capture or sustained off/on transition
+                // clears that state.
+                Self.requestScreenCaptureProbe()
+                return
+            }
+            Self.screenCaptureProbePending = false
+            openSettings()
         case .accessibility:
             if let target, Self.canControl(target, prompt: true) { return }
             if target == nil {
@@ -141,6 +301,14 @@ enum Desktop {
         return AXUIElementCopyAttributeValue(element, key as CFString, &raw) == .success ? raw : nil
     }
     static func string(_ e: AXUIElement, _ key: String) -> String { attribute(e, key) as? String ?? "" }
+    /// The AX window number is the Core Graphics window ID used by SCWindow.
+    /// It lets capture follow the focused window even when its title is empty
+    /// or another window has the same title.
+    static func windowID(_ element: AXUIElement) -> CGWindowID? {
+        guard let number = attribute(element, "AXWindowNumber") as? NSNumber,
+              number.uint32Value > 0 else { return nil }
+        return number.uint32Value
+    }
     private static let pressRoles = ["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXTab"]
     private static let textRoles = ["AXTextField", "AXTextArea", "AXComboBox"]
     private static func targetLabel(_ node: AXUIElement) -> String {
@@ -368,19 +536,19 @@ enum Desktop {
     }
 
     @MainActor
-    static func collect(pid: pid_t, withVision: Bool, includeScreen: Bool, allowScreen: Bool, allowAX: Bool, liveObservation: ScreenObservation? = nil) async throws -> DesktopContext {
+    static func collect(pid: pid_t, withVision: Bool, includeScreen: Bool, allowScreen: Bool, allowAX: Bool, liveObservation: ScreenObservation? = nil, probeScreen: Bool = false) async throws -> DesktopContext {
         guard includeScreen else { return DesktopContext(text: "Screen context not enabled by user.", targets: [], image: nil) }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, pid != ProcessInfo.processInfo.processIdentifier else {
             throw RuntimeError.message("No other application is focused. Switch to the application you want to use.")
         }
         let allowed = allowAX && Access.canControl(pid)
-        let screenAllowed = allowScreen && Access.screen.granted
+        let screenAllowed = allowScreen && Access.screenCaptureAttemptAllowed(probe: probeScreen)
         let appName = app.localizedName ?? "Unknown"
         // Nonisolated async work runs on the generic executor and inherits
         // cancellation from the caller. Only publish a still-current result.
         let context = try await gather(pid: pid, appName: appName, withVision: withVision, allowAX: allowAX,
                                        allowed: allowed, allowScreen: allowScreen, screenAllowed: screenAllowed,
-                                       liveObservation: liveObservation)
+                                       liveObservation: liveObservation, probeScreen: probeScreen)
         try Task.checkCancellation()
         return context
     }
@@ -389,11 +557,16 @@ enum Desktop {
     // thread; only permission checks and UI updates run on the main actor.
     private static func gather(pid: pid_t, appName: String, withVision: Bool, allowAX: Bool, allowed: Bool,
                                allowScreen: Bool, screenAllowed: Bool,
-                               liveObservation: ScreenObservation?) async throws -> DesktopContext {
+                               liveObservation: ScreenObservation?, probeScreen: Bool) async throws -> DesktopContext {
         var rows: [String] = ["Application: \(appName)"]
         var targets: [DesktopTarget] = []
         let window = allowed ? focusedWindow(pid) : nil
         let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
+        // Never borrow a live window identity when an Accessibility window is
+        // present but does not expose its own ID. A unique title fallback is
+        // safer than attaching another window's frame revision.
+        let activeWindowID = window.flatMap { Desktop.windowID($0) } ??
+            (window == nil ? liveObservation?.windowID : nil)
         if !allowAX { rows.append("Accessibility is disabled in Slipstream.") }
         else if !allowed { rows.append("Accessibility permission not granted; computer actions unavailable until granted in System Settings.") }
         else if window == nil { rows.append("No accessible focused window; activate the target app.") }
@@ -443,7 +616,8 @@ enum Desktop {
         let accessibilitySignature = hasher.finalize()
         var revisionFrameID: UInt64?
         var revisionStreamID: UUID?
-        if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle {
+        if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
+                   liveObservation.windowID == activeWindowID {
             revisionFrameID = liveObservation.frameID
             revisionStreamID = liveObservation.streamID
         }
@@ -454,7 +628,8 @@ enum Desktop {
                 // LiveScreen supplies only its current stream observation.
                 // Do not age out a static window's latest frame: continuous
                 // capture keeps that observation current even without changes.
-                if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle {
+                if let liveObservation, liveObservation.pid == pid, liveObservation.title == activeTitle,
+                   liveObservation.windowID == activeWindowID {
                     rows.append("OCR: \(liveObservation.text)")
                     return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: withVision ? liveObservation.image : nil,
                                           revision: ContextRevision(screenFrameID: revisionFrameID, accessibilitySignature: accessibilitySignature, screenStreamID: revisionStreamID))
@@ -464,28 +639,43 @@ enum Desktop {
                 // when the capture falls back to a new screenshot.
                 revisionFrameID = nil
                 revisionStreamID = nil
-                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                try Task.checkCancellation()
-                let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
-                let title = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
-                let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
-                if matches.count == 1, let candidate = matches.first {
+                let image = try await Access.withScreenCaptureAttempt(probe: probeScreen) { () async throws -> CGImage? in
+                    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                    try Task.checkCancellation()
+                    let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+                    let matches: [SCWindow]
+                    if let activeWindowID {
+                        matches = candidates.filter { $0.windowID == activeWindowID }
+                    } else {
+                        let title = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
+                        matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
+                    }
+                    guard matches.count == 1, let candidate = matches.first else { return nil }
                     let config = SCStreamConfiguration()
                     let scale = min(1, 1280 / max(1, candidate.frame.width))
                     config.width = max(1, Int(candidate.frame.width * scale))
                     config.height = max(1, Int(candidate.frame.height * scale)); config.showsCursor = false
                     let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: candidate), configuration: config)
-                    try Task.checkCancellation()
-                    let ocr = VNRecognizeTextRequest(); ocr.recognitionLevel = .fast
-                    try VNImageRequestHandler(cgImage: image).perform([ocr])
-                    let recognized = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                    rows.append("OCR: \(recognized.prefix(6000))")
-                    if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
-                } else { rows.append("Could not identify a unique capturable window; using accessible controls only.") }
+                    await Access.screenCaptureSucceeded()
+                    return image
+                }
+                guard let image else {
+                    rows.append("Could not identify a unique capturable window; using accessible controls only.")
+                    return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: nil,
+                                          revision: ContextRevision(screenFrameID: nil, accessibilitySignature: accessibilitySignature, screenStreamID: nil))
+                }
+                try Task.checkCancellation()
+                let ocr = VNRecognizeTextRequest(); ocr.recognitionLevel = .fast
+                try VNImageRequestHandler(cgImage: image).perform([ocr])
+                let recognized = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                rows.append("OCR: \(recognized.prefix(6000))")
+                if withVision { png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
             } catch is CancellationError { throw CancellationError() }
+            catch is ScreenCaptureBusy {
+                rows.append("Window capture is already being prepared; using accessible controls only.")
+            }
             catch {
                 try Task.checkCancellation()
-                await Access.captureFailed(error)
                 rows.append("Window capture unavailable; using accessible controls only.")
             }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }

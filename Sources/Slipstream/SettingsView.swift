@@ -93,7 +93,7 @@ struct SettingsView: View {
                 Text(state.installStatus.isEmpty ? "Install selected profile" : state.installStatus).font(.headline)
                 if let progress = state.progress { ProgressView(value:progress).tint(lavender) } else if state.installing { ProgressView().controlSize(.small) }
                 if !state.installError.isEmpty { Text(state.installError).foregroundStyle(.red).font(.caption) }
-                HStack { Spacer(); if state.installing { Button("Pause") { state.installTask?.cancel() } } else { Button(state.ready ? "Recheck" : "Install & verify") { state.install() }.buttonStyle(.borderedProminent) } }
+                HStack { Spacer(); if state.installing { Button("Pause") { state.installTask?.cancel() } } else { Button(state.ready ? "Verify" : "Install & verify") { state.install() }.buttonStyle(.borderedProminent) } }
             }
         }
     }

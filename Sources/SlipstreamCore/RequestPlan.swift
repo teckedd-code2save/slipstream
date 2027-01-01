@@ -165,7 +165,11 @@ public struct RequestMenu: Sendable {
         if let instant = InstantCommand.plan(input, catalog: catalog) { return instant }
         // Literal search/playback requests need no inference. Resolving them
         // through the same binder keeps destinations and queries validated.
-        if !docked, let literal = literalPlan() { return literal }
+        // Literal commands are deterministic after the caller has applied its
+        // voice-activation policy. In particular, background speech must not
+        // lose a valid search/play goal just because the bubble is hidden.
+        // Ambiguous requests still use the classification and review pipeline.
+        if let literal = literalPlan() { return literal }
         func choose(_ prompt: String, from labels: [String], examples: [(String, String)] = [],
                     details: String = "") async throws -> String? {
             try Task.checkCancellation()

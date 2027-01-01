@@ -28,8 +28,9 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - With another app frontmost and voice enabled, click the text field and Send button on the first click, then press Return. Verify the click is not swallowed, a typed draft is not overwritten by speech, and the latest transcription appears in a selectable card below the pill.
 - Let a partial transcription remain visible and click Send; verify it submits once and clears. Let a final utterance finish without clicking and verify automatic submission. If recognition cannot finish, verify the error is visible instead of leaving an unexplained transcript.
 - While Whisper is transcribing, revise a partial command and then finish it. Verify stale planner requests are canceled, only an actionable plan starts, an ambiguous partial waits for more context or end-of-turn, and the final result does not execute the same turn twice.
+- With Whisper Live, say only the wake phrase and let the final frame arrive. Verify the panel opens without submitting a command; repeat with looping decoder output and verify a non-wake corrupt final is rejected.
 - Click the S menu-bar item while the bubble is open and then click outside it. Verify one click toggles once and outside clicks still dismiss without being swallowed.
-- In Privacy, use Recheck after granting or revoking Screen Recording and per-app Accessibility. Verify the row follows the current target and that an older ad-hoc build is not reported as the installed copy.
+- In Privacy, use the existing Grant and Settings controls after granting or revoking Screen Recording and per-app Accessibility. Verify the row follows the current target, permission-related capture failures pause automatic retries, other capture failures back off, and returning to Settings never opens another system prompt.
 - Download both DMGs and their checksums afresh. On a slim DMG, interrupt a runtime and Whisper model download, restart, and resume; verify pinned size/SHA-256 checks, reuse of a complete partial file, and no append of a full response to an oversized partial.
 
 ## Permission handoff
@@ -37,6 +38,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - From Setup → Permissions, open Microphone settings. Confirm the guide appears without taking focus. Choose Back without granting and verify the same step is selected and access remains off.
 - Grant Microphone from Settings → Privacy. Check for a green acknowledgement, automatic return to Privacy and live input when listening on launch is enabled. Opening General must keep the waveform active.
 - Grant Screen & System Audio Recording. If macOS requests a relaunch, verify the same step appears once on reopening. Capture a window and compare the result to the permission row.
+- With Screen Recording already enabled, decline one capture request and verify automatic retries pause without another sheet. Use Grant once to authorize a single retry; verify that a sustained off/on transition can recover without repeated prompts.
 - On a Mac with per-app grants, allow one target and leave a second unapproved. Confirm the status follows the intended app and the unapproved one receives no interaction. Grant control of all apps and repeat with both targets. Repeat on an older Mac using global Accessibility. Leaving Settings open must never trigger repeated recording sheets.
 - Switch to another app during a grant. Verify the guide yields focus. Return to System Settings and finish the grant. Repeat with a previously installed ad-hoc copy replaced in Applications.
 
@@ -47,7 +49,7 @@ Run separately on Apple Silicon and Intel (macOS 14+).
 - Run the same requests using Essential, Everyday and Advanced, where supported. Confirm that removing a legacy 0.5B model has no effect and inference stays on loopback.
 - Try “What’s going on?”, “Don’t open Chrome” and “How do I quit Chrome?” with Mail and a browser registered. Verify no desktop or web actions run. With the wake phrase required, collapse the panel and check that conversation is ignored.
 - With Chrome in front and a different browser set as default, request a song, a Swift tutorial and an explicit search. Check the chosen player, then request a video on YouTube. Verify the search terms exclude the selected service. Check a blocked autoplay and an inaccessible results page separately.
-- With all-apps control already enabled, verify both Finder and another app. Reopen Slipstream Settings while screen permission is denied. Switching tabs and returning should never open another system prompt.
+- With all-apps control already enabled, verify both Finder and another app. Return to Slipstream Settings while screen permission is denied. Switching tabs and returning should never open another system prompt.
 - Turn live window streaming on, start listening, switch between two apps and dismiss the bubble. Verify the indicator, correct context, ambiguous-window fallback and teardown on sleep, permission revocation and stop.
 - Say “Open Chrome, search for Swift concurrency, then open Rider”. Confirm the search is dispatched once and the editor opens. Try a missing app and check no steps run before app resolution finishes.
 - Quit a named browser, then try an ambiguous quit request. Check that ambiguous targets require review and unsaved work gets the normal save dialog.
