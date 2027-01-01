@@ -15,23 +15,33 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(VoiceActivation.acceptsDirectSpeech(expanded: false, docked: false, requireWakePhrase: false))
     }
 
-    func testDenialStopsStaleCaptureUntilGrantChanges() {
+    func testCaptureDenialDoesNotRewritePassivePermissionStatus() {
+        let start = Date()
         var consent = ScreenConsent()
-        XCTAssertTrue(consent.observe(enabled: true))
-        consent.denied()
-        XCTAssertFalse(consent.observe(enabled: true))
-        XCTAssertFalse(consent.observe(enabled: false))
-        XCTAssertTrue(consent.observe(enabled: true))
-        XCTAssertFalse(consent.observe(enabled: false))
+        XCTAssertTrue(consent.observe(enabled: true, now: start))
+        consent.denied(now: start)
+        XCTAssertTrue(consent.observe(enabled: true, now: start.addingTimeInterval(0.1)), "The System Settings grant is a separate signal")
+        XCTAssertFalse(consent.captureAllowed, "A denied capture must not retry in a loop")
+        XCTAssertFalse(consent.observe(enabled: false, now: start.addingTimeInterval(0.2)))
+        XCTAssertTrue(consent.observe(enabled: true, now: start.addingTimeInterval(0.3)))
+        XCTAssertFalse(consent.captureAllowed, "A transient preflight false reading must not clear denial")
+        XCTAssertFalse(consent.observe(enabled: false, now: start.addingTimeInterval(0.4)))
+        XCTAssertTrue(consent.observe(enabled: true, now: start.addingTimeInterval(1.5)))
+        XCTAssertTrue(consent.captureAllowed, "A sustained off/on grant transition permits a new attempt")
     }
 
-    func testScreenConsentCanBeExplicitlyRechecked() {
+    func testExplicitCaptureRetryClearsSuppressionWithoutErasingGrantHistory() {
+        let start = Date()
         var consent = ScreenConsent()
-        XCTAssertTrue(consent.observe(enabled: true))
-        consent.denied()
-        XCTAssertFalse(consent.observe(enabled: true))
+        XCTAssertTrue(consent.observe(enabled: true, now: start))
+        consent.denied(now: start)
+        XCTAssertFalse(consent.captureAllowed)
+        XCTAssertFalse(consent.observe(enabled: false, now: start.addingTimeInterval(0.1)))
         consent.retry()
-        XCTAssertTrue(consent.observe(enabled: true))
+        XCTAssertTrue(consent.captureAllowed)
+        XCTAssertTrue(consent.hasBeenDisabled(now: start.addingTimeInterval(1.2)),
+                      "An explicit capture retry must not rewrite the raw toggle history")
+        XCTAssertTrue(consent.observe(enabled: true, now: start.addingTimeInterval(1.2)))
     }
 
     func testProfiles() {
@@ -110,6 +120,33 @@ extension CoreTests {
     func testOverlappingWhisperRevisions() {
         XCTAssertEqual(SpeechRevision.merge("open Chrome and", "Chrome and search"), "open Chrome and search")
         XCTAssertEqual(SpeechRevision.merge("", "  hello there"), "hello there")
+    }
+
+    func testCumulativeWhisperRevisionsReplaceInsteadOfAppending() {
+        var transcript = ""
+        for revision in [" Open Chrome ", " Open Chrome and search ", " Open Chrome and search for Swift concurrency "] {
+            transcript = SpeechRevision.latest(revision)
+        }
+        XCTAssertEqual(transcript, "Open Chrome and search for Swift concurrency")
+        XCTAssertEqual(SpeechRevision.latest("Good evening"), "Good evening")
+        XCTAssertEqual(SpeechRevision.latest(""), "",
+                       "An empty final must not promote an earlier partial")
+    }
+
+    func testIncrementalMergeNeverAppendsUnrelatedHypotheses() {
+        XCTAssertEqual(SpeechRevision.merge("Open Chrome", "Good evening"), "Good evening")
+        XCTAssertEqual(SpeechRevision.merge("Open Chrome", ""), "",
+                       "An empty final must not promote an earlier partial")
+    }
+
+    func testFinalCaptionKeepsWakeOnlyPrefixAndRejectsCorruption() {
+        let noisyWake = "Slibi. Hey Slibi. " + String(repeating: "Hattie, ", count: 32)
+        let cleaned = SpeechRevision.usable(noisyWake)
+        XCTAssertTrue(VoiceActivation.isWakeWord(cleaned))
+        XCTAssertEqual(SpeechRevision.finalCaption(noisyWake), cleaned)
+        XCTAssertNil(SpeechRevision.finalCaption("Hattie Hattie Hattie Hattie"))
+        XCTAssertEqual(SpeechRevision.finalCaption("  Open Chrome  "), "Open Chrome")
+        XCTAssertNil(SpeechRevision.finalCaption(" \n "))
     }
 }
 

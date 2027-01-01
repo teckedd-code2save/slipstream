@@ -33,7 +33,7 @@ Speech works directly while the panel is open. The background wake phrase is opt
 | macOS discovery | Collect app locations, running processes, registered handlers and metadata. Match explicit names and unambiguous short names from the request. |
 | Decision and planning | Exact app and browser commands run through a small Swift grammar adapted from [Freefall](https://github.com/walidboulanouar/freefall/blob/296e5fd65050366608cd101fd8dc8e2739c09315/src/freefall/instant.py). App names resolve against the current inventory. Browser shortcuts require the original foreground browser and permission. For other requests the model first sees the request alone. After a positive task decision, an exact match to one complete action label can run directly. For other requests the model infers a goal before seeing possible handlers. Only compatible actions are exposed. Drafts and transactions get an independent intent check. General orders still prompt for details without running tools. An explicit reservation can navigate and enter details spoken by the user; its final booking control still requires review with the collected details. A web search or playback task also selects the topic from the user’s own words. |
 | Validation | Resolve each selection against the same catalog. Reject unavailable or repeated steps, invented search text and sensitive queries. Review consequential edits before execution. |
-| Executor | Recheck the app and relevant handler or running process. Use native macOS APIs. For work inside an app, wait for the intended window and discover its actual Accessibility controls. |
+| Executor | Revalidate the app and relevant handler or running process. Use native macOS APIs. For work inside an app, wait for the intended window and discover its actual Accessibility controls. |
 
 ## Platform-neutral agent contracts
 
@@ -57,7 +57,7 @@ A direct website command such as “Go to docs.swift.org in Chrome” opens an H
 
 The guide remembers which Setup or Settings page started the request. It distinguishes opening System Settings from receiving access. While System Settings is frontmost, the guide samples only the requested permission. A successful grant returns to the original page. Returning manually also refreshes the status. A recent visit can resume once after a macOS-requested relaunch. Persisted visit data consists of the permission, return page, optional target bundle ID, time and whether Settings opened.
 
-App control checks for system-wide trust first, then access to the intended process. Status refresh uses a passive screen capture check. Only an explicit Grant request calls the screen capture permission API. A denial pauses automatic retries. macOS makes the final decision for the running, signed copy.
+App control checks for system-wide trust first, then access to the intended process. The packaged app declares `NSScreenCaptureUsageDescription`. Status refresh uses passive screen capture checks and does not clear a denial merely because preflight changes. Capture attempts are single-flight; an explicit Grant or listening toggle may authorize one retry when preflight is stale. A permission-related failure pauses automatic retries until an explicit retry or a sustained off/on grant transition; other capture failures use a bounded backoff. macOS makes the final decision for the running, signed copy.
 
 ## Code map
 

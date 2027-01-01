@@ -64,7 +64,7 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
-    @MainActor func testDockedSpeechDoesNotSilentlyDiscardConversation() async throws {
+    @MainActor func testDockedSpeechUsesValidatedLiteralCommandsWithoutDiscardingConversation() async throws {
         let direct = try await RequestMenu("Open Chrome", catalog: catalog).decide(model: "test", docked: true) { _ in
             Data(#"{"choice":"command"}"#.utf8)
         }
@@ -74,9 +74,10 @@ final class WorkspaceTests: XCTestCase {
         }
         XCTAssertEqual(ambient, .conversation)
         let ambientSearch = try await RequestMenu("Search for food delivery", catalog: catalog).decide(model: "test", docked: true) { _ in
-            Data(#"{"choice":"conversation"}"#.utf8)
+            XCTFail("A validated literal command must not depend on model classification")
+            return Data()
         }
-        XCTAssertEqual(ambientSearch, .conversation)
+        XCTAssertEqual(ambientSearch, .execute([WorkspaceStep(kind: .search, tool: browser, query: "food delivery")]))
     }
 
     func testMentionOrderFollowsRequestInsteadOfCatalogOrNameLength() {

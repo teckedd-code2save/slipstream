@@ -196,17 +196,28 @@ final class InputMeter: @unchecked Sendable {
                 guard !Task.isCancelled, allowed(), !paused() else { continue }
                 let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
                 guard parts.count == 3, UInt32(parts[0]) == turn.epoch else { continue }
-                let text = SpeechRevision.merge(turn.stable, String(parts[2]))
-                let clean = SpeechRevision.usable(text)
-                if parts[1] == "C" {
-                    if clean != text { turn.corrupt = true }
-                    turn.stable = clean
-                }
+                // whisper-stream.cpp sends the complete PCM buffer for every
+                // frame. Its text is therefore a new hypothesis for this turn,
+                // not another chunk to append to the previous hypothesis.
+                // Keep the raw revision separate from the cleaned caption so
+                // corruption is evaluated against the current decoder frame.
+                let revision = SpeechRevision.latest(String(parts[2]))
+                let clean = SpeechRevision.usable(revision)
+                // Corruption belongs to the current hypothesis, not forever to
+                // the turn. A later clean revision can recover without ever
+                // submitting a looping or otherwise unusable final result.
+                // A wake-only prefix is different: it is safe to show and can
+                // open the panel, but the router will not treat it as a command.
+                turn.corrupt = clean != revision && !VoiceActivation.isWakeWord(clean)
                 partial(turn.corrupt ? "" : clean)
                 if parts[1] == "F" {
-                    let valid = !turn.corrupt && !clean.isEmpty && !parts[2].trimmingCharacters(in: .whitespaces).isEmpty
+                    // A final frame supersedes every partial intent for this
+                    // turn. In particular, an empty/corrupt final must not leave
+                    // an older partial planner free to execute later.
+                    intent(turnID, "")
+                    let finalCaption = !turn.corrupt ? SpeechRevision.finalCaption(revision) : nil
                     turn.reset()
-                    if valid { utterance(turnID, clean) }
+                    if let finalCaption { utterance(turnID, finalCaption) }
                     turnID = UUID()
                 } else {
                     // Partial and revised hypotheses are intent updates, not
@@ -238,9 +249,8 @@ final class InputMeter: @unchecked Sendable {
 @MainActor private final class WhisperTurn {
     var epoch: UInt32 = 1
     var ended = false
-    var stable = ""
     var corrupt = false
-    func reset() { stable = ""; corrupt = false }
+    func reset() { corrupt = false }
 }
 
 // The audio callback never waits for the worker to read from the pipe.

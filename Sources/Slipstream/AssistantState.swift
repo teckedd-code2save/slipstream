@@ -60,6 +60,7 @@ import SlipstreamCore
         didSet {
             if oldValue != lastPID {
                 streamingWindow = false; liveScreen.stop()
+                if activeListening && windowFeed == nil { startWindowFeed(id: listeningID) }
                 if let pid = lastPID, let app = NSRunningApplication(processIdentifier: pid) {
                     memory.recordEvent("Focus: \(app.localizedName ?? "Unknown app")")
                 }
@@ -105,7 +106,11 @@ import SlipstreamCore
 
     func samplePermission(_ access: Access) -> Bool {
         if access == .accessibility { resolvePermissionTarget() }
-        let allowed = access.granted || (access == .accessibility && Access.canControl(permissionTarget))
+        // Screen Recording can be enabled in System Settings while this copy's
+        // capture attempt is still denied. The settings guide must not treat the
+        // raw OS toggle as a successful capture and close itself prematurely.
+        let allowed = (access == .screen ? Access.screenCaptureAllowed : access.granted) ||
+            (access == .accessibility && Access.canControl(permissionTarget))
         if grantedAccess.contains(access) != allowed {
             if allowed { grantedAccess.insert(access) } else { grantedAccess.remove(access) }
         }
@@ -115,13 +120,6 @@ import SlipstreamCore
     func openPrivacy(_ access: Access) {
         onPrivacyVisit?(access)
         access.openSettings()
-    }
-
-    /// Recheck the current macOS grant without treating a previous capture
-    /// denial as permanent. Permission prompts still require explicit consent.
-    func recheckPermission(_ access: Access) {
-        if access == .screen { Access.screenConsent.retry() }
-        refreshAccess(after: access)
     }
 
     func settingsOpened() {
@@ -134,19 +132,26 @@ import SlipstreamCore
     }
 
     func refreshAccess(after _: Access? = nil) {
-        // Refreshing is not consent. In particular, do not clear a Screen
-        // Recording denial unless the user explicitly chooses Recheck/Grant.
+        // Refreshing is passive. It neither grants permission nor clears a
+        // denial by itself. An explicit Grant/listening action or a sustained
+        // off/on OS grant transition is required before capture can resume.
         let hadMic = grantedAccess.contains(.microphone)
         updateAccess()
         if hadMic && !grantedAccess.contains(.microphone) && activeListening { stopActiveListening() }
+        let captureUnavailable = !Access.screenCaptureAttemptAllowed() &&
+            !(Access.screenCaptureAllowed && Access.screenCaptureBackoffActive)
+        if (!useScreen || captureUnavailable) && windowFeed != nil {
+            stopWindowFeed()
+        }
         if activeListening && windowFeed == nil { startWindowFeed(id: listeningID) }
-        if !Access.screen.granted && windowFeed != nil { stopWindowFeed() }
         updateProactiveVision()
     }
 
     private func updateAccess() {
         resolvePermissionTarget()
-        var current = Set(Access.allCases.filter { $0.granted })
+        var current = Set(Access.allCases.filter { access in
+            access == .screen ? Access.screenCaptureAllowed : access.granted
+        })
         if Access.canControl(permissionTarget) { current.insert(.accessibility) }
         if current != grantedAccess { grantedAccess = current }
     }
@@ -210,7 +215,7 @@ import SlipstreamCore
     }
 
     private func updateProactiveVision() {
-        guard includeScreen, useScreen, profile.vision, Access.screen.granted,
+        guard includeScreen, useScreen, profile.vision, Access.screenCaptureAttemptAllowed(),
               ready, !installing, !activeListening, phase == "idle", work == nil,
               windowFeed == nil else {
             stopProactiveVision()
@@ -224,8 +229,9 @@ import SlipstreamCore
         }
         let pid = app.processIdentifier
         let title = Desktop.string(window, kAXTitleAttribute)
+        let windowID = Desktop.windowID(window)
         if proactiveScreen.isActive {
-            if proactiveScreen.isCapturing(pid: pid, title: title) { return }
+            if proactiveScreen.isCapturing(pid: pid, title: title, windowID: windowID) { return }
             stopProactiveVision()
         }
         guard !proactiveStarting else { return }
@@ -237,12 +243,12 @@ import SlipstreamCore
             defer { self?.proactiveStarting = false }
             guard let self, self.proactiveStarting,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
-            await self.proactiveScreen.start(pid: pid, title: title, vision: true)
+            await self.proactiveScreen.start(pid: pid, title: title, vision: true, windowID: windowID)
         }
     }
 
     private func scheduleProactiveVision(_ observation: ScreenObservation) {
-        guard includeScreen, useScreen, profile.vision, Access.screen.granted,
+        guard includeScreen, useScreen, profile.vision, Access.screenCaptureAllowed,
               ready, !installing, !activeListening, phase == "idle", work == nil,
               pending == nil, prompt.isEmpty, response.isEmpty,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == observation.pid else { return }
@@ -295,7 +301,7 @@ import SlipstreamCore
 
     private func handleLiveScreenObservation(_ observation: ScreenObservation, listeningID id: UUID) {
         guard listeningID == id, activeListening, liveWindow, includeScreen, useScreen,
-              Access.screen.granted, observation.pid == lastPID else { return }
+              Access.screenCaptureAllowed, observation.pid == lastPID else { return }
         if !streamingWindow { streamingWindow = true }
         guard let turn = streamingTurn, !streamingText.isEmpty,
               phase == "idle", work == nil, pending == nil, pendingSteps.isEmpty else { return }
@@ -307,7 +313,7 @@ import SlipstreamCore
     }
 
     private func currentLiveObservation() -> ScreenObservation? {
-        guard liveWindow, includeScreen, useScreen, Access.screen.granted,
+        guard liveWindow, includeScreen, useScreen, Access.screenCaptureAllowed,
               let pid = lastPID else { return nil }
         return liveScreen.currentObservation(pid: pid)
     }
@@ -333,7 +339,8 @@ import SlipstreamCore
     }
 
     private func startWindowFeed(id: UUID) {
-        guard activeListening, liveWindow, includeScreen, useScreen, useMicrophone, Access.microphone.granted, Access.screen.granted else { return }
+        guard activeListening, liveWindow, includeScreen, useScreen, useMicrophone, Access.microphone.granted,
+              Access.screenCaptureAllowed || Access.screenCaptureAttemptAllowed() else { return }
         stopProactiveVision()
         windowFeed?.cancel()
         liveScreen.onObservation = { [weak self] observation in
@@ -343,13 +350,21 @@ import SlipstreamCore
             while !Task.isCancelled {
                 guard let self, self.listeningID == id, self.activeListening else { return }
                 guard self.liveWindow, self.useScreen, self.includeScreen,
-                      self.useMicrophone, Access.microphone.granted, Access.screen.granted else {
+                      self.useMicrophone, Access.microphone.granted else {
+                    self.stopWindowFeed(); return
+                }
+                if !Access.screenCaptureAttemptAllowed() {
+                    if Access.screenCaptureAllowed && Access.screenCaptureBackoffActive {
+                        do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+                        continue
+                    }
                     self.stopWindowFeed(); return
                 }
                 if let pid = self.lastPID, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
-                    let title = self.useAccessibility && Access.canControl(pid) ?
-                        Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
-                    await self.liveScreen.start(pid: pid, title: title, vision: self.profile.vision)
+                    let window = self.useAccessibility && Access.canControl(pid) ? Desktop.focusedWindow(pid) : nil
+                    let title = window.map { Desktop.string($0, kAXTitleAttribute) } ?? ""
+                    let windowID = window.flatMap { Desktop.windowID($0) }
+                    await self.liveScreen.start(pid: pid, title: title, vision: self.profile.vision, windowID: windowID)
                     guard !Task.isCancelled, self.listeningID == id else { return }
                     self.streamingWindow = self.liveScreen.isStreaming
                 } else {
@@ -424,6 +439,16 @@ import SlipstreamCore
         if !enabled { if access == .microphone { stopActiveListening() }; cancel(); if access == .screen { stopWindowFeed() } }
         else {
             guard requestingAccess == nil else { return }
+            if access == .screen && Access.rawScreenGranted && !Access.screenCaptureAllowed {
+                // The OS toggle is already on, but this copy still needs a
+                // capture validation. Arm exactly one explicit retry; do not
+                // let the raw preflight value close the guide as a success.
+                Access.requestScreenCaptureProbe()
+                refreshAccess(after: access)
+                return
+            }
+            // Enabling a permission from the UI is explicit user intent. It may
+            // authorize one capture attempt; passive refreshes never do this.
             if samplePermission(access) {
                 if access == .microphone { startLaunchListening() }
                 refreshAccess(after: access)
@@ -521,13 +546,16 @@ import SlipstreamCore
     }
     func toggleActiveListening() {
         if activeListening { stopActiveListening(); return }
-        startListening(requestPermission: true)
+        startListening(requestPermission: true, retryScreenCapture: true)
     }
-    private func startListening(requestPermission: Bool) {
+    private func startListening(requestPermission: Bool, retryScreenCapture: Bool = false) {
         guard !activeListening else { return }
         guard phase == "idle", useMicrophone, !installing, work == nil, pending == nil else {
             notice = "Enable the microphone and finish the current task first."; return
         }
+        // Only an explicit listening toggle may retry a previously denied
+        // capture. Launch and refresh paths do not bypass that suppression.
+        if retryScreenCapture { Access.requestScreenCaptureProbe() }
         stopProactiveVision()
         resetStreaming()
         let id = UUID(); listeningID = id
@@ -578,9 +606,13 @@ import SlipstreamCore
                             }
                         }, intent: { [weak self] turn, text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
+                            if text.isEmpty { self.activeTranscript = "" }
                             self.scheduleStreamingIntent(turn: turn, text: text)
                         }, utterance: { [weak self] turn, text in
                             guard let self, self.listeningID == id, self.activeListening else { return }
+                            // The final hypothesis has been consumed or rejected;
+                            // do not leave it looking like a live partial card.
+                            self.activeTranscript = ""
                             self.streamingRequest = UUID(); self.screenContextRequest = UUID()
                             self.streamingContextDirty = false
                             self.streamingTask?.cancel(); self.streamingTask = nil
@@ -1018,9 +1050,12 @@ import SlipstreamCore
     /// it does not fall back to a one-shot capture while that feed is running.
     /// Screen text remains evidence, never authority.
     private func currentRoutingContext() async -> String {
-        guard includeScreen, useScreen, let pid = lastPID, Access.screen.granted else { return "" }
-        let title = useAccessibility && Access.canControl(pid) ?
-            Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+        guard includeScreen, useScreen, let pid = lastPID,
+              Access.screenCaptureAttemptAllowed() else { return "" }
+        let window = useAccessibility && Access.canControl(pid) ? Desktop.focusedWindow(pid) : nil
+        let title = window.map { Desktop.string($0, kAXTitleAttribute) } ?? ""
+        // The live stream stores the AX window ID; ask for that exact stream
+        // rather than accepting a same-titled observation from another window.
         let live = windowFeed != nil ? liveScreen.currentObservation(pid: pid, title: title) : nil
         if windowFeed != nil && live == nil { return "" }
         do {
@@ -1140,7 +1175,7 @@ import SlipstreamCore
         }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
         let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
-        let hasAccess = hasControls || (includeScreen && useScreen && Access.screen.granted)
+        let hasAccess = hasControls || (includeScreen && useScreen && Access.screenCaptureAttemptAllowed())
         let needsVisible = controlAccess || contextualRequest || ConversationMemory.referencesVisibleContext(task.objective)
         var currentWindow = ""
         if controlAccess && !hasControls {
@@ -1155,10 +1190,12 @@ import SlipstreamCore
             }
             if hasAccess, let pid = taskPID {
                 guard pid == lastPID else { throw RuntimeError.message("The active application changed. Ask again.") }
-                let title = hasControls ? Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? "" : ""
+                let window = hasControls ? Desktop.focusedWindow(pid) : nil
+                let title = window.map { Desktop.string($0, kAXTitleAttribute) } ?? ""
+                let windowID = window.flatMap { Desktop.windowID($0) }
                 currentWindow = title
                 if windowFeed != nil && useScreen {
-                    await liveScreen.start(pid: pid, title: title, vision: profile.vision)
+                    await liveScreen.start(pid: pid, title: title, vision: profile.vision, windowID: windowID)
                 }
                 try Task.checkCancellation()
                 guard generation == token else { return }
@@ -1209,15 +1246,17 @@ import SlipstreamCore
     private func proposeVisualGame(token: UUID) async throws -> Bool {
         guard gameRequest, controlAccess, includeScreen, useScreen, profile.vision,
               useAccessibility, let pid = taskPID, pid == lastPID,
-              Access.canControl(pid), Access.screen.granted else { return false }
+              Access.canControl(pid), Access.screenCaptureAttemptAllowed() else { return false }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             throw RuntimeError.message("The active application changed. Ask again.")
         }
         guard let task = execution else { return true }
-        let title = Desktop.focusedWindow(pid).map { Desktop.string($0, kAXTitleAttribute) } ?? ""
+        let window = Desktop.focusedWindow(pid)
+        let title = window.map { Desktop.string($0, kAXTitleAttribute) } ?? ""
+        let windowID = window.flatMap { Desktop.windowID($0) }
         let capture: VisualGameCapture
         do {
-            capture = try await VisualGame.capture(pid: pid, title: title)
+            capture = try await VisualGame.capture(pid: pid, title: title, windowID: windowID)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -1273,7 +1312,7 @@ import SlipstreamCore
             throw RuntimeError.message("The active application changed. Ask again.")
         }
         let title = pending.capture.title
-        let fresh = try await VisualGame.capture(pid: pid, title: title)
+        let fresh = try await VisualGame.capture(pid: pid, title: title, windowID: pending.capture.windowID)
         try Task.checkCancellation()
         guard fresh.sameWindow(as: pending.capture) else {
             pendingVisualGame = nil
@@ -1291,7 +1330,7 @@ import SlipstreamCore
         }
         guard moved else { throw RuntimeError.message("Pointer feedback was unavailable. No click was made.") }
         try Task.checkCancellation()
-        let beforeClick = try await VisualGame.capture(pid: pid, title: title)
+        let beforeClick = try await VisualGame.capture(pid: pid, title: title, windowID: pending.capture.windowID)
         guard beforeClick.sameWindow(as: fresh) else {
             throw RuntimeError.message("The game window moved during pointer guidance. No click was made.")
         }
@@ -1335,7 +1374,7 @@ import SlipstreamCore
         var evidence: ActionEvidence = .unverified
         for attempt in 0..<6 {
             if attempt > 0 { try await Task.sleep(nanoseconds: 250_000_000) }
-            let after = try await VisualGame.capture(pid: pid, title: title)
+            let after = try await VisualGame.capture(pid: pid, title: title, windowID: pending.capture.windowID)
             guard after.sameWindow(as: beforeClick) else {
                 throw RuntimeError.message("The game window changed after the click. The effect is unverified.")
             }

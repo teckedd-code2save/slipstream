@@ -1,6 +1,6 @@
 import AppKit
 import CoreGraphics
-import ScreenCaptureKit
+@preconcurrency import ScreenCaptureKit
 import CryptoKit
 import SlipstreamCore
 
@@ -77,45 +77,55 @@ enum VisualGame {
     /// Capture one bounded window image. This is intentionally separate from
     /// the fast live perception stream; semantic vision runs only for a decision
     /// or a fresh post-action observation, never for every streamed frame.
-    static func capture(pid: pid_t, title: String) async throws -> VisualGameCapture {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        let candidates = content.windows.filter {
-            $0.owningApplication?.processID == pid && $0.windowLayer == 0
+    static func capture(pid: pid_t, title: String, windowID: CGWindowID? = nil, probePermission: Bool = false) async throws -> VisualGameCapture {
+        try await Access.withScreenCaptureAttempt(probe: probePermission) { () async throws -> VisualGameCapture in
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            let candidates = content.windows.filter {
+                $0.owningApplication?.processID == pid && $0.windowLayer == 0
+            }
+            let matches: [SCWindow]
+            if let windowID {
+                matches = candidates.filter { $0.windowID == windowID }
+            } else {
+                matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
+            }
+            // A title can differ between AX and ScreenCaptureKit. A single app
+            // window is still unambiguous; multiple windows without a title match
+            // must never be guessed. An explicit window ID never falls back to a
+            // different window with the same title.
+            let window = matches.count == 1 ? matches.first :
+                (windowID == nil && matches.isEmpty && candidates.count == 1 ? candidates.first : nil)
+            guard let window else {
+                throw RuntimeError.message("The game window is missing or ambiguous. Activate its window and try again.")
+            }
+            let frame = window.frame
+            guard frame.width > 0, frame.height > 0,
+                  frame.width.isFinite, frame.height.isFinite else {
+                throw RuntimeError.message("The game window has no usable capture bounds.")
+            }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let pixelScale = Double(filter.pointPixelScale)
+            let nativeWidth = Double(frame.width) * pixelScale
+            let nativeHeight = Double(frame.height) * pixelScale
+            guard nativeWidth > 0, nativeHeight > 0,
+                  nativeWidth.isFinite, nativeHeight.isFinite else {
+                throw RuntimeError.message("The game window has no usable capture scale.")
+            }
+            let scale = min(1, min(1280 / nativeWidth, 720 / nativeHeight))
+            let config = SCStreamConfiguration()
+            config.width = max(1, Int((nativeWidth * scale).rounded()))
+            config.height = max(1, Int((nativeHeight * scale).rounded()))
+            config.showsCursor = false
+            config.capturesAudio = false
+            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            await Access.screenCaptureSucceeded()
+            guard let image = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]),
+                  !image.isEmpty else {
+                throw RuntimeError.message("The game window could not be captured.")
+            }
+            let hash = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
+            return VisualGameCapture(pid: pid, title: title, windowID: window.windowID, frame: frame,
+                                     image: image, contentHash: hash, capturedAt: Date())
         }
-        let matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
-        // A title can differ between AX and ScreenCaptureKit. A single app
-        // window is still unambiguous; multiple windows without a title match
-        // must never be guessed.
-        let window = matches.count == 1 ? matches.first : (matches.isEmpty && candidates.count == 1 ? candidates.first : nil)
-        guard let window else {
-            throw RuntimeError.message("The game window is missing or ambiguous. Activate its window and try again.")
-        }
-        let frame = window.frame
-        guard frame.width > 0, frame.height > 0,
-              frame.width.isFinite, frame.height.isFinite else {
-            throw RuntimeError.message("The game window has no usable capture bounds.")
-        }
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let pixelScale = Double(filter.pointPixelScale)
-        let nativeWidth = Double(frame.width) * pixelScale
-        let nativeHeight = Double(frame.height) * pixelScale
-        guard nativeWidth > 0, nativeHeight > 0,
-              nativeWidth.isFinite, nativeHeight.isFinite else {
-            throw RuntimeError.message("The game window has no usable capture scale.")
-        }
-        let scale = min(1, min(1280 / nativeWidth, 720 / nativeHeight))
-        let config = SCStreamConfiguration()
-        config.width = max(1, Int((nativeWidth * scale).rounded()))
-        config.height = max(1, Int((nativeHeight * scale).rounded()))
-        config.showsCursor = false
-        config.capturesAudio = false
-        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard let image = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]),
-              !image.isEmpty else {
-            throw RuntimeError.message("The game window could not be captured.")
-        }
-        let hash = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
-        return VisualGameCapture(pid: pid, title: title, windowID: window.windowID, frame: frame,
-                                 image: image, contentHash: hash, capturedAt: Date())
     }
 }

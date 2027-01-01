@@ -77,6 +77,7 @@ struct LineRow<Content: View>: View {
             if Access.systemControl { return "All apps" }
             return state.grantedAccess.contains(access) ? "Per app" : "Access needed"
         }
+        if access == .screen && Access.screen.granted && !Access.screenCaptureAllowed { return "Capture unavailable" }
         if state.grantedAccess.contains(access) { return "Allowed" }
         return "Access needed"
     }
@@ -107,8 +108,6 @@ struct LineRow<Content: View>: View {
                         .disabled(state.requestingAccess != nil)
                     Button("Settings") { state.openPrivacy(access) }.controlSize(.small)
                 }
-                Button("Recheck") { state.recheckPermission(access) }.controlSize(.small)
-                    .disabled(state.requestingAccess != nil)
             }.padding(.vertical, 6)
             if access != .accessibility { Divider() }
         }
