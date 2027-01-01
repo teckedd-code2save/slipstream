@@ -44,7 +44,12 @@ enum Access: String, CaseIterable, Identifiable {
         if systemControl { return true }
         // Readability is not proof of control on scoped macOS versions. Require
         // the target-specific grant rather than accepting an AX read fallback.
-        guard let targetKey else { return false }
+        guard let targetKey else {
+            // A scoped OS without the per-target key has no scoped query at
+            // all. Legacy trust is then the only evidence; a hard false here
+            // would make control impossible no matter what the user grants.
+            return AXIsProcessTrusted()
+        }
         var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
         options[targetKey] = id
         return AXIsProcessTrustedWithOptions(options as CFDictionary)
@@ -565,6 +570,13 @@ enum Desktop {
                                liveObservation: ScreenObservation?, probeScreen: Bool) async throws -> DesktopContext {
         var rows: [String] = ["Application: \(appName)"]
         var targets: [DesktopTarget] = []
+        // Electron-based apps keep their web-content accessibility tree off
+        // until an assistive client asks for it. Ask once before traversal;
+        // apps that ignore the attribute simply keep their native tree.
+        if allowed {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid),
+                                         "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
         let window = allowed ? focusedWindow(pid) : nil
         let activeTitle = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
         // Never borrow a live window identity when an Accessibility window is

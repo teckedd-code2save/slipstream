@@ -453,8 +453,23 @@ import SlipstreamCore
         }
         if let location = CGEvent(source: nil)?.location {
             details += "\nCursor: \(Self.pointerText(location))"
+            pointerGuide.showCursor(at: location)
         }
         diagnostic = details
+    }
+    /// Ask macOS to prompt for control of one app and wait briefly for the
+    /// answer. Only an explicit user request triggers the prompt.
+    private func waitForControl(_ pid: pid_t, token: UUID) async -> Bool {
+        if Access.canControl(pid) { return true }
+        routingStatus = "Asking macOS for control"
+        _ = Access.canControl(pid, prompt: true)
+        for _ in 0..<24 {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard generation == token else { return false }
+            pointerGuide.showCursor()
+            if Access.canControl(pid) { return true }
+        }
+        return Access.canControl(pid)
     }
     func setPermission(_ access: Access, enabled: Bool) {
         switch access { case .microphone: useMicrophone = enabled; case .screen: useScreen = enabled; case .accessibility: useAccessibility = enabled }
@@ -1130,6 +1145,7 @@ import SlipstreamCore
         }
         runningWorkspace = true
         defer { if generation == token { runningWorkspace = false } }
+        pointerGuide.showCursor()
         let activating: Set<WorkspaceStep.Kind> = [.open, .focus, .compose, .search, .play, .visit, .inspectSite]
         if let target = steps.reversed().first(where: { activating.contains($0.kind) }) {
             expectedActivationBundleID = target.tool.bundleID
@@ -1172,11 +1188,18 @@ import SlipstreamCore
             for _ in 0..<30 {
                 try Task.checkCancellation()
                 guard generation == token, useAccessibility else { throw CancellationError() }
+                pointerGuide.showCursor()
                 if let app = NSWorkspace.shared.frontmostApplication,
-                   app.bundleURL?.resolvingSymlinksInPath() == result.destination,
-                   app.processIdentifier == lastPID {
-                    guard Access.canControl(app.processIdentifier) else {
-                        throw RuntimeError.message(result.summary + " Allow control of this app in Privacy & Security.")
+                   app.bundleURL?.resolvingSymlinksInPath() == result.destination {
+                    // The resolved app is frontmost. A stale observed PID must
+                    // not fail a window that is visibly in place.
+                    if app.processIdentifier != lastPID { lastPID = app.processIdentifier }
+                    var allowedControl = Access.canControl(app.processIdentifier)
+                    if !allowedControl {
+                        allowedControl = await waitForControl(app.processIdentifier, token: token)
+                    }
+                    guard allowedControl else {
+                        throw RuntimeError.message(result.summary + " macOS has not allowed control of \(app.localizedName ?? "this app"). Choose Allow when Slippy asks, then ask again.")
                     }
                     guard Desktop.focusedWindow(app.processIdentifier) != nil else {
                         try await Task.sleep(nanoseconds: 100_000_000)
@@ -1221,12 +1244,18 @@ import SlipstreamCore
             if visual { return }
         }
         var ctx = DesktopContext(text: "Front-window context is off. No desktop controls are available. Enable front-window context and Accessibility for computer actions.", targets: [], image: nil)
-        let hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
+        var hasControls = includeScreen && useAccessibility && Access.canControl(taskPID)
+        if controlAccess && !hasControls, useAccessibility, let pid = taskPID,
+           await waitForControl(pid, token: token) {
+            hasControls = Access.canControl(pid)
+        }
         let hasAccess = hasControls || (includeScreen && useScreen && Access.screenCaptureAttemptAllowed())
         let needsVisible = controlAccess || contextualRequest || ConversationMemory.referencesVisibleContext(task.objective)
         var currentWindow = ""
         if controlAccess && !hasControls {
-            throw RuntimeError.message(!includeScreen ? "Enable window context for controls." : taskPID == nil ? "Focus the app you want to control." : "macOS hasn’t allowed control of \(NSRunningApplication(processIdentifier: taskPID ?? 0)?.localizedName ?? "this app") for this copy of Slipstream.")
+            throw RuntimeError.message(!includeScreen ? "Enable window context for controls." : taskPID == nil ? "Focus the app you want to control."
+                : !useAccessibility ? "Turn on the control toggle, then ask for \(NSRunningApplication(processIdentifier: taskPID ?? 0)?.localizedName ?? "this app") action again."
+                : "macOS has not allowed control of \(NSRunningApplication(processIdentifier: taskPID ?? 0)?.localizedName ?? "this app"). Choose Allow when Slippy asks, then ask again.")
         }
         if !needsVisible {
             // Plain questions skip AX traversals and screenshots, cutting both latency and screen noise.

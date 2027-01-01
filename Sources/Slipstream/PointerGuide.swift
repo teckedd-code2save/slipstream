@@ -27,6 +27,16 @@ func isSyntheticPointerEvent(_ event: NSEvent) -> Bool {
         onLocation?(nil)
     }
 
+    /// Show Slippy's pointer without moving anything. Waiting and failure
+    /// states use it so the visible pointer marks the stage that owns the
+    /// cursor even while no action is in flight.
+    func showCursor(at point: CGPoint? = nil) {
+        let target = point ?? CGEvent(source: nil)?.location
+        guard let target, Desktop.isDisplayPoint(target) else { return }
+        overlay.show(at: target)
+        onLocation?(target)
+    }
+
     /// Glide to a point while the caller's task and target remain current.
     /// Cancellation or a changed target throws before the caller performs its
     /// action. The caller treats a `false` result as a failed visible-pointer step.
