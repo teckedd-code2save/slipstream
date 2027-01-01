@@ -1194,8 +1194,11 @@ import SlipstreamCore
                     // The resolved app is frontmost. A stale observed PID must
                     // not fail a window that is visibly in place.
                     if app.processIdentifier != lastPID { lastPID = app.processIdentifier }
-                    guard Access.canControl(app.processIdentifier)
-                          || await waitForControl(app.processIdentifier, token: token) else {
+                    var allowedControl = Access.canControl(app.processIdentifier)
+                    if !allowedControl {
+                        allowedControl = await waitForControl(app.processIdentifier, token: token)
+                    }
+                    guard allowedControl else {
                         throw RuntimeError.message(result.summary + " macOS has not allowed control of \(app.localizedName ?? "this app"). Choose Allow when Slippy asks, then ask again.")
                     }
                     guard Desktop.focusedWindow(app.processIdentifier) != nil else {
