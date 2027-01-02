@@ -1278,6 +1278,7 @@ import SlipstreamCore
                 }
                 try Task.checkCancellation()
                 guard generation == token else { return }
+                if useScreen { pointerGuide.showCursor() }
                 ctx = try await Desktop.collect(pid: pid, withVision: profile.vision, includeScreen: true,
                                                   allowScreen: useScreen, allowAX: useAccessibility,
                                                   liveObservation: liveScreen.observation(pid: pid, title: title))

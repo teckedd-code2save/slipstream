@@ -188,6 +188,10 @@ final class InputMeter: @unchecked Sendable {
         // silence from the worker means the pipeline wedged even though the
         // meter and engine are still alive.
         var lastOutput = Date()
+        // Time of the last decoder line that carried actual text. Heartbeats
+        // prove the pipe is alive while the voice detector is quiet, so the
+        // status line can name the idle stage instead of failing blindly.
+        var lastTextAt = Date()
         // Read short decoder updates as soon as the pipe is readable.
         let lines = AsyncStream<String> { continuation in
             let handle = output.fileHandleForReading
@@ -213,6 +217,8 @@ final class InputMeter: @unchecked Sendable {
                 guard parts.count == 3 else { continue }
                 lastOutput = Date()
                 guard UInt32(parts[0]) == turn.epoch else { continue }
+                if parts[1] == "h" { continue } // Keepalive: alive, voice detector quiet.
+                lastTextAt = Date()
                 // whisper-stream.cpp sends the complete PCM buffer for every
                 // frame. Its text is therefore a new hypothesis for this turn,
                 // not another chunk to append to the previous hypothesis.
@@ -266,7 +272,10 @@ final class InputMeter: @unchecked Sendable {
                 turnID = UUID()
                 sink.setEpoch(muted ? nil : turn.epoch)
             }
-            status(muted ? "Updating models" : "Listening · Whisper Live")
+            status(muted ? "Updating models"
+                : meter.speechRecently(6) && Date().timeIntervalSince(lastTextAt) > 4
+                ? "Hearing you · recognizer idle — check mic input level"
+                : "Listening · Whisper Live")
             try await Task.sleep(nanoseconds: 80_000_000)
         }
     }
