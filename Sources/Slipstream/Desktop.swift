@@ -684,7 +684,7 @@ enum Desktop {
                     // nothing disambiguates, read the largest visible window
                     // instead of refusing to look at all.
                     let ranked = visible.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
-                    guard let candidate = byID.first ?? byTitle.first ?? ranked.first else { return nil }
+                    guard let candidate = byID?.first ?? byTitle.first ?? ranked.first else { return nil }
                     let config = SCStreamConfiguration()
                     let scale = min(1, 1280 / max(1, candidate.frame.width))
                     config.width = max(1, Int(candidate.frame.width * scale))
