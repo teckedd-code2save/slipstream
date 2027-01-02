@@ -1303,6 +1303,21 @@ import SlipstreamCore
             response = evidence + proposed.text
             memory.record(question: task.objective, answer: proposed.text)
             execution = nil
+            // An answer is still a success, but when the desktop context was
+            // degraded the request was effectively answered blind — for
+            // example a command that turned into a question because no
+            // controls were readable and no window could be captured. Name
+            // the degraded stage instead of leaving an unexplained reply.
+            if ctx.targets.isEmpty, ctx.image == nil {
+                let degraded = ctx.text.components(separatedBy: "\n").filter { row in
+                    ["unavailable", "Could not identify", "not granted", "disabled in Slipstream",
+                     "No enabled supported", "No accessible focused window"].contains { row.contains($0) }
+                }
+                if !degraded.isEmpty {
+                    recordFailure(stage: "Context", error: RuntimeError.message(
+                        "Answered without desktop context: " + degraded.joined(separator: " · ")))
+                }
+            }
         } else if let target = ctx.targets.first(where: { $0.id == proposed.target }) {
             guard task.canPropose(proposed, label: target.label, scene: ctx.text.components(separatedBy: "\nOCR:").first ?? ctx.text) else { throw RuntimeError.message("Stopped because the same action returned to the same screen.") }
             guard lastPID == target.pid else { throw RuntimeError.message("The active application changed. Ask again.") }
