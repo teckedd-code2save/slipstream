@@ -91,7 +91,8 @@ struct BubbleView: View {
                 Button { state.submitManual() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(lavender)
                 }.buttonStyle(.plain).help("Submit request or transcription").accessibilityLabel("Submit")
-            } else if state.activeListening && state.prompt.isEmpty {
+            } else if state.activeListening && BubbleSubmission.isEmpty(state.prompt)
+                && BubbleSubmission.isEmpty(state.activeTranscript) {
                 VoiceWave(level: state.inputLevel)
                     .scaleEffect(0.72).frame(width: 48, height: 24)
                     .help(state.listeningStatus)

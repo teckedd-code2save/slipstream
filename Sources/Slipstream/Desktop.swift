@@ -589,7 +589,8 @@ enum Desktop {
         else if window == nil { rows.append("No accessible focused window; activate the target app.") }
         if let window {
             rows.append("Window: \(string(window, kAXTitleAttribute).prefix(160))")
-            let deadline = Date().addingTimeInterval(1.2)
+            let rowsBeforeWalk = rows.count
+            var deadline = Date().addingTimeInterval(1.2)
             var visited = 0
             func visit(_ node: AXUIElement, depth: Int) {
                 guard Date() < deadline, !Task.isCancelled, depth <= 12, visited < 400, targets.count < 60 else { return }
@@ -623,6 +624,20 @@ enum Desktop {
             }
             visit(window, depth: 0)
             try Task.checkCancellation()
+            // Apps that build their accessibility tree only after an
+            // assistive client asks for it (AXManualAccessibility above)
+            // legitimately expose nothing on the first walk. Give the tree a
+            // brief chance to appear before reporting a control-free window.
+            if targets.isEmpty && rows.count == rowsBeforeWalk, allowed {
+                for _ in 0..<6 {
+                    try Task.checkCancellation()
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    deadline = Date().addingTimeInterval(1.2)
+                    visited = 0
+                    visit(window, depth: 0)
+                    if !targets.isEmpty { break }
+                }
+            }
         }
         if allowed && window != nil && targets.isEmpty { rows.append("No enabled supported accessibility controls exposed by this window.") }
         // Hash only the accessible snapshot, before OCR is appended. The
@@ -660,14 +675,16 @@ enum Desktop {
                     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                     try Task.checkCancellation()
                     let candidates = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
-                    let matches: [SCWindow]
-                    if let activeWindowID {
-                        matches = candidates.filter { $0.windowID == activeWindowID }
-                    } else {
-                        let title = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
-                        matches = title.isEmpty ? candidates : candidates.filter { $0.title == title }
-                    }
-                    guard matches.count == 1, let candidate = matches.first else { return nil }
+                    // Tiny helper surfaces are not the window the user is reading.
+                    let visible = candidates.filter { $0.frame.width >= 80 && $0.frame.height >= 80 }
+                    let title = window.map { string($0, kAXTitleAttribute) } ?? liveObservation?.title ?? ""
+                    let byID = activeWindowID.flatMap { id in visible.filter { $0.windowID == id } }
+                    let byTitle = title.isEmpty ? [] : visible.filter { $0.title == title }
+                    // Hybrid apps expose several layer-0 windows, so when
+                    // nothing disambiguates, read the largest visible window
+                    // instead of refusing to look at all.
+                    let ranked = visible.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
+                    guard let candidate = byID?.first ?? byTitle.first ?? ranked.first else { return nil }
                     let config = SCStreamConfiguration()
                     let scale = min(1, 1280 / max(1, candidate.frame.width))
                     config.width = max(1, Int(candidate.frame.width * scale))
@@ -677,7 +694,7 @@ enum Desktop {
                     return image
                 }
                 guard let image else {
-                    rows.append("Could not identify a unique capturable window; using accessible controls only.")
+                    rows.append("Could not identify a capturable window of \(appName); using accessible controls only.")
                     return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: nil,
                                           revision: ContextRevision(screenFrameID: nil, accessibilitySignature: accessibilitySignature, screenStreamID: nil))
                 }
@@ -693,7 +710,7 @@ enum Desktop {
             }
             catch {
                 try Task.checkCancellation()
-                rows.append("Window capture unavailable; using accessible controls only.")
+                rows.append("Window capture unavailable (\(error.localizedDescription.prefix(160))); using accessible controls only.")
             }
         } else if allowScreen { rows.append("Screen recording permission not granted.") }
         return DesktopContext(text: String(rows.joined(separator: "\n").prefix(12_000)), targets: targets, image: png,
