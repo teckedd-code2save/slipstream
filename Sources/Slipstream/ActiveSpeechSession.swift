@@ -8,9 +8,16 @@ final class InputMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var level = 0.0
     private var lastSample = ProcessInfo.processInfo.systemUptime
+    private var lastVoiceSample = ProcessInfo.processInfo.systemUptime
     private var endpoint = SpeechEndpoint()
     private var endpointEnded = false
     var stalled: Bool { lock.withLock { ProcessInfo.processInfo.systemUptime - lastSample > 2 } }
+    /// True while the microphone has captured actual speech within the window.
+    /// The tap can flow and the meter can move on room noise without any
+    /// speech-level energy, so this is the signal that a user is talking.
+    func speechRecently(_ seconds: Double) -> Bool {
+        lock.withLock { ProcessInfo.processInfo.systemUptime - lastVoiceSample < seconds }
+    }
     func measure(_ buffer: AVAudioPCMBuffer) {
         guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0,
               buffer.format.sampleRate > 0 else { return }
@@ -20,6 +27,7 @@ final class InputMeter: @unchecked Sendable {
         let duration = Double(buffer.frameLength) / buffer.format.sampleRate
         lock.withLock {
             lastSample = ProcessInfo.processInfo.systemUptime
+            if rms > 0.010 { lastVoiceSample = lastSample }
             level = max(level, min(1, log10(1 + rms * 400) / 1.45))
             if let event = endpoint.sample(rms: rms, duration: duration), event == .speechEnded {
                 endpointEnded = true
@@ -59,6 +67,7 @@ final class InputMeter: @unchecked Sendable {
 
     func run(runtime: LocalRuntime, allowed: @escaping () -> Bool,
              paused: @escaping () -> Bool, level: @escaping (Double) -> Void, status: @escaping (String) -> Void,
+             diagnostic: @escaping (String) -> Void,
              partial: @escaping (String) -> Void, intent: @escaping (UUID, String) -> Void,
              utterance: @escaping (UUID, String) -> Void) async throws {
         let metering = Task { @MainActor in
@@ -134,13 +143,14 @@ final class InputMeter: @unchecked Sendable {
             let initialTurnID = fallbackTurnID
             fallbackTurnID = nil
             try await whisperLoop(runtime: runtime, allowed: allowed, paused: paused, status: status,
-                                  partial: partial, intent: intent, utterance: utterance,
+                                  diagnostic: diagnostic, partial: partial, intent: intent, utterance: utterance,
                                   initialTurnID: initialTurnID)
         }
     }
 
     private func whisperLoop(runtime: LocalRuntime, allowed: @escaping () -> Bool,
                              paused: @escaping () -> Bool, status: @escaping (String) -> Void,
+                             diagnostic: @escaping (String) -> Void,
                              partial: @escaping (String) -> Void, intent: @escaping (UUID, String) -> Void,
                              utterance: @escaping (UUID, String) -> Void,
                              initialTurnID: UUID? = nil) async throws {
@@ -173,6 +183,11 @@ final class InputMeter: @unchecked Sendable {
         try engine.start()
         let turn = WhisperTurn()
         var turnID = initialTurnID ?? UUID()
+        // Last time the decoder emitted any line. Whisper streams revisions
+        // whenever voiced audio is being processed, so speech plus a long
+        // silence from the worker means the pipeline wedged even though the
+        // meter and engine are still alive.
+        var lastOutput = Date()
         // Read short decoder updates as soon as the pipe is readable.
         let lines = AsyncStream<String> { continuation in
             let handle = output.fileHandleForReading
@@ -195,7 +210,9 @@ final class InputMeter: @unchecked Sendable {
             for await line in lines {
                 guard !Task.isCancelled, allowed(), !paused() else { continue }
                 let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
-                guard parts.count == 3, UInt32(parts[0]) == turn.epoch else { continue }
+                guard parts.count == 3 else { continue }
+                lastOutput = Date()
+                guard UInt32(parts[0]) == turn.epoch else { continue }
                 // whisper-stream.cpp sends the complete PCM buffer for every
                 // frame. Its text is therefore a new hypothesis for this turn,
                 // not another chunk to append to the previous hypothesis.
@@ -233,6 +250,15 @@ final class InputMeter: @unchecked Sendable {
             guard !turn.ended, worker.isRunning, engine.isRunning, !sink.failed, !meter.stalled else {
                 throw RuntimeError.message("Whisper stopped. Restart listening or choose Apple Speech in Voice.")
             }
+            if !muted, meter.speechRecently(4),
+               Date().timeIntervalSince(lastOutput) > 10 {
+                // The meter proves the tap and engine are alive and speech is
+                // present, yet no decoder line arrived: the worker or the
+                // audio conversion wedged without any observable failure.
+                // Surface it, then let the listening loop restart the worker.
+                diagnostic("The transcription worker stopped returning text while the microphone was live. Restarting it.")
+                throw RuntimeError.message("Whisper stopped producing text while audio was live.")
+            }
             if paused() != muted {
                 muted.toggle()
                 turn.epoch &+= 1
@@ -262,6 +288,7 @@ private final class AudioSink: @unchecked Sendable {
     private var epoch: UInt32? = 1
     private var backlog = 0
     private var error = false
+    private var dryConversions = 0
     var failed: Bool { lock.withLock { error } }
     init(converter: AVAudioConverter, writer: FileHandle) {
         self.converter = converter; self.writer = writer
@@ -277,7 +304,15 @@ private final class AudioSink: @unchecked Sendable {
             supplied = true; state.pointee = .haveData; return buffer
         }
         if result == .error { lock.withLock { self.error = true }; return }
-        guard pcm.frameLength > 0, let data = pcm.floatChannelData else { return }
+        guard pcm.frameLength > 0, let data = pcm.floatChannelData else {
+            // A live tap buffer that repeatedly converts to silence means the
+            // converter died (for example after an audio device change). The
+            // worker would starve while the meter kept moving, so treat a run
+            // of empty conversions like a write failure and force recovery.
+            if lock.withLock({ dryConversions += 1; return dryConversions > 50 }) { error = true }
+            return
+        }
+        lock.withLock { dryConversions = 0 }
         var packet = [id, pcm.frameLength].withUnsafeBytes { Data($0) }
         packet.append(Data(bytes:data[0], count:Int(pcm.frameLength)*4))
         let block = packet

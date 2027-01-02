@@ -650,6 +650,9 @@ import SlipstreamCore
                         }, status: { [weak self] value in
                             guard let self, self.listeningID == id else { return }
                             if self.listeningStatus != value { self.listeningStatus = value }
+                        }, diagnostic: { [weak self] text in
+                            guard let self, self.listeningID == id else { return }
+                            self.recordFailure(stage: "Speech", error: RuntimeError.message(text))
                         }, partial: { [weak self] text in
                             guard let self, self.listeningID == id else { return }
                             if self.bubbleVisible && self.phase == "idle" &&
